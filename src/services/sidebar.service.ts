@@ -8,11 +8,16 @@ import {
 } from '@angular/core';
 import { ConfigService } from 'tabby-core';
 import { SidebarHostComponent } from '../components/sidebarHost.component';
+import { findLayoutHost } from '../dom/contentColumn';
 import { anyRailItemEnabled, enabledInnerTabs } from '../logic/tabsConfig';
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 640;
 const DEFAULT_WIDTH = 280;
+
+// Marker class put on the <app-root> child that holds the tab area, so the layout CSS can
+// target it by identity instead of by a structural selector Tabby is free to change.
+const CONTENT_HOST_CLASS = 'mobax-content-host';
 
 export type InnerTab = 'sessions' | 'sftp' | 'macros';
 
@@ -32,6 +37,7 @@ export class SidebarService {
   private ref: ComponentRef<SidebarHostComponent> | null = null;
   private wrapper: HTMLElement | null = null;
   private styleEl: HTMLStyleElement | null = null;
+  private contentHost: HTMLElement | null = null;
   private _mounted = false;
   // Per-tab "follow pinned" memory, keyed on the same SSH-leaf identity object the inner-tab
   // memory uses (sidebarTabContext.key). In-memory only and never persisted — the entry drops
@@ -182,15 +188,12 @@ export class SidebarService {
     // enabled (host renders content via *ngIf to match).
     this.applyEffectiveWidth();
 
+    this.markContentHost(appRoot);
     this.injectLayoutCSS();
-    this.fixContentWidth(appRoot);
   }
 
   private destroy(): void {
-    const appRoot = document.querySelector('app-root');
-    if (appRoot) {
-      this.restoreContentWidth(appRoot);
-    }
+    this.unmarkContentHost();
     this.removeLayoutCSS();
     if (this.ref) {
       this.appRef.detachView(this.ref.hostView);
@@ -214,9 +217,7 @@ export class SidebarService {
         height: 100vh !important;
         overflow: hidden !important;
       }
-      app-root > .content,
-      app-root > div.content,
-      app-root > [class*="content"] {
+      app-root > .${CONTENT_HOST_CLASS} {
         flex: 1 1 auto !important;
         width: 0 !important;
         max-width: 100% !important;
@@ -234,34 +235,22 @@ export class SidebarService {
     }
   }
 
-  private fixContentWidth(appRoot: Element): void {
-    const el = this.contentEl(appRoot);
-    if (el) {
-      el.style.width = 'auto';
-      el.style.flex = '1 1 auto';
-      el.style.minWidth = '0';
+  // Flag the app-root child that holds the tab area so injectLayoutCSS can make it fill the
+  // width left over by the sidebar. Resolved at mount time rather than matched by a structural
+  // selector — see findLayoutHost for why.
+  private markContentHost(appRoot: Element): void {
+    const el = findLayoutHost(appRoot);
+    if (!el) {
+      console.error('[mobax-sidebar] content host not found');
+      return;
     }
+    el.classList.add(CONTENT_HOST_CLASS);
+    this.contentHost = el;
   }
 
-  private restoreContentWidth(appRoot: Element): void {
-    const el = this.contentEl(appRoot);
-    if (el) {
-      el.style.removeProperty('width');
-      el.style.removeProperty('flex');
-      el.style.removeProperty('min-width');
-    }
-  }
-
-  // Tabby nests two `.content` elements; the deeper one holds the tab area.
-  private contentEl(appRoot: Element): HTMLElement | null {
-    const els = appRoot.querySelectorAll('.content');
-    if (els.length > 1) {
-      return els[1] as HTMLElement;
-    }
-    if (els.length === 1) {
-      return els[0] as HTMLElement;
-    }
-    return null;
+  private unmarkContentHost(): void {
+    this.contentHost?.classList.remove(CONTENT_HOST_CLASS);
+    this.contentHost = null;
   }
 
   private persist(patch: Partial<MobaxSidebarStore>): void {
