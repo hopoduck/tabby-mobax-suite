@@ -31,6 +31,7 @@ import { MobaxSettingsTabComponent } from './components/mobaxSettingsTab.compone
 import { AutoUnlockSettingsTabComponent } from './components/autoUnlockSettingsTab.component';
 import { VariablesTabComponent } from './components/variablesTab.component';
 import { FolderIconPickerComponent } from './components/folderIconPicker.component';
+import { LoginAsPromptComponent } from './components/loginAsPrompt.component';
 
 // Install the vault auto-unlock wrap at plugin require time — before Angular
 // bootstraps and constructs VaultService (see services/vaultAutoUnlock.ts).
@@ -98,6 +99,7 @@ export class SidebarBootstrap {
     MobaxSettingsTabComponent,
     VariablesTabComponent,
     FolderIconPickerComponent,
+    LoginAsPromptComponent,
   ],
 })
 export default class MobaxSidebarModule {

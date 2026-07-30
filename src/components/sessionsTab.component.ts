@@ -23,6 +23,7 @@ import { takeUntil, debounceTime, take } from 'rxjs/operators';
 import { isExpanded, toggleExpanded } from '../logic/groupCollapse';
 import { countLiveByProfile, dotCount, leavesOf } from '../logic/sessionStatus';
 import { normalizeRowColor } from '../logic/rowTint';
+import { currentUser, profileAsUser, supportsLoginAs, targetLabel } from '../logic/loginAs';
 import {
   hostProfileGroupModalAvailable,
   hostProfileModalAvailable,
@@ -302,6 +303,15 @@ interface FolderNode {
         (chosen)="onIconChosen($event)"
         (closed)="closeIconPicker()"
       ></folder-icon-picker>
+
+      <login-as-prompt
+        *ngIf="loginAsNode"
+        [profileName]="loginAsNode.name"
+        [target]="loginAsTarget"
+        [defaultUser]="loginAsDefaultUser"
+        (submitted)="onLoginAsSubmitted($event)"
+        (closed)="closeLoginAs()"
+      ></login-as-prompt>
     </div>
   `,
   styles: [
@@ -662,6 +672,8 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   renamingId: string | null = null;
   renamingFolderKey: string | null = null;
   iconPickerFolder: FolderNode | null = null;
+  // Row whose "다른 사용자로 접속..." prompt is open (null = closed).
+  loginAsNode: ProfileNode | null = null;
 
   // Cache trusted SafeHtml per raw-SVG icon string (only built for custom SVG icons).
   private iconHtmlCache = new Map<string, SafeHtml>();
@@ -910,7 +922,10 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     this.toggleFolder(folder.key);
   }
 
-  launch(node: ProfileNode): void {
+  // `asUser` launches a detached copy of the profile with that SSH username (the context menu's
+  // "다른 사용자로 접속..."); the saved profile is never modified. The connecting-dot bookkeeping is
+  // shared either way — the launched pane still belongs to this row's profile id.
+  launch(node: ProfileNode, asUser?: string): void {
     const id = node.id;
     if (id) {
       // Reset any stale connecting state from a previous launch of the same row, then mark it
@@ -926,7 +941,44 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       );
       this.safeDetect();
     }
-    void this.profilesService.launchProfile(node.profile);
+    void this.profilesService.launchProfile(
+      asUser ? profileAsUser(node.profile, asUser) : node.profile,
+    );
+  }
+
+  // --- "다른 사용자로 접속..." (login as) -------------------------------------------------------
+
+  get loginAsDefaultUser(): string {
+    return currentUser(this.loginAsNode?.profile);
+  }
+
+  get loginAsTarget(): string {
+    return targetLabel(this.loginAsNode?.profile);
+  }
+
+  openLoginAs(node: ProfileNode): void {
+    if (!supportsLoginAs(node.profile)) {
+      return;
+    }
+    this.loginAsNode = node;
+    // ApplicationRef-attached view — repaint explicitly (same reason as select()).
+    this.safeDetect();
+  }
+
+  closeLoginAs(): void {
+    this.loginAsNode = null;
+    this.safeDetect();
+    this.focusSelectedRow();
+  }
+
+  onLoginAsSubmitted(user: string): void {
+    const node = this.loginAsNode;
+    this.loginAsNode = null;
+    if (node) {
+      this.launch(node, user);
+    }
+    this.safeDetect();
+    this.focusSelectedRow();
   }
 
   isLaunching(id: string): boolean {
@@ -980,6 +1032,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   buildMenu(node: ProfileNode): MenuItemOptions[] {
     return [
       { label: '접속', click: () => this.zone.run(() => this.launch(node)) },
+      {
+        label: '다른 사용자로 접속...',
+        enabled: supportsLoginAs(node.profile),
+        click: () => this.zone.run(() => this.openLoginAs(node)),
+      },
       { type: 'separator' },
       {
         label: '편집...',
