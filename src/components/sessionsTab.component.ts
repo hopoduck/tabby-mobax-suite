@@ -448,7 +448,7 @@ interface FolderNode {
       }
       .mobax-profile.tinted.selected,
       .mobax-folder-header.tinted.selected {
-        background-color: color-mix(in srgb, var(--mobax-row-tint) 38%, transparent);
+        background-color: color-mix(in srgb, var(--mobax-row-tint) 30%, transparent);
       }
       .mobax-profile-icon {
         flex: 0 0 auto;
@@ -544,6 +544,15 @@ interface FolderNode {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      /* Tinted name text, mixed toward the inherited foreground rather than used raw. The row's
+         background is that same hue, so the raw color lands at roughly 2.5:1 against it — legible
+         nowhere, worst on a selected row. Mixing with currentColor (the theme's text color, so this
+         holds in both light and dark themes) lifts it to ~4.7:1 while the hue still reads clearly.
+         The host subtitle stays neutral so the row keeps one plain secondary line. */
+      .mobax-profile.tinted .mobax-profile-name,
+      .mobax-folder-header.tinted .mobax-folder-name {
+        color: color-mix(in srgb, var(--mobax-row-tint) 45%, currentColor);
       }
       .mobax-profile-host {
         font-size: 11px;
