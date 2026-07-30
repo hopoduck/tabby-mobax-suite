@@ -9,7 +9,7 @@
 export interface LoginAsProfile {
   type?: string;
   name?: string;
-  options?: { user?: string; host?: string; port?: number };
+  options?: { user?: string; host?: string; port?: number; password?: string };
 }
 
 /**
@@ -45,11 +45,18 @@ export function targetLabel(profile: LoginAsProfile | null | undefined): string 
  * - Auth stays correct on its own: Tabby keys stored SSH passwords by `{user, host, port}`, and the
  *   connection multiplexer keys reused sessions by user too, so another user neither reuses the
  *   original account's password nor its open connection.
+ * - `options.password` (the profile's *inline* password field) is the one exception: it is not keyed
+ *   by user, and `SSHSession` pushes it as the first `saved-password` auth method, so a copy carrying
+ *   it would spend one failed attempt trying the original account's password as the new user (a real
+ *   cost where fail2ban/PAM lockout counts failures). Dropped when the user actually changes; Tabby
+ *   then falls back to the password stored *for that username* (`populateStoredPasswordsForResolvedUsername`)
+ *   or prompts. Key/agent auth is untouched — it is account-independent anyway.
  */
 export function profileAsUser<T extends LoginAsProfile>(profile: T, user: string): T {
   const clone = JSON.parse(JSON.stringify(profile)) as T;
   clone.options = { ...clone.options, user };
   if (user !== currentUser(profile)) {
+    delete clone.options.password;
     const base = profile.name?.trim();
     clone.name = base ? `${base} (${user})` : `${user}@${profile.options?.host ?? ''}`;
   }

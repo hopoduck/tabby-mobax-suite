@@ -65,6 +65,16 @@ describe('profileAsUser', () => {
     expect(out.name).toBe('deploy@h');
   });
 
+  it('drops the inline password so the original account password is not tried', () => {
+    const withPassword = { ...sshProfile, options: { ...sshProfile.options, password: 's3cret' } };
+    expect(profileAsUser(withPassword, 'deploy').options.password).toBeUndefined();
+  });
+
+  it('keeps the inline password when the user is unchanged', () => {
+    const withPassword = { ...sshProfile, options: { ...sshProfile.options, password: 's3cret' } };
+    expect(profileAsUser(withPassword, 'root').options.password).toBe('s3cret');
+  });
+
   it('does not mutate the source profile', () => {
     const source = JSON.parse(JSON.stringify(sshProfile));
     profileAsUser(source, 'deploy');
