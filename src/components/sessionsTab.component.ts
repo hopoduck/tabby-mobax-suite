@@ -16,11 +16,19 @@ import {
   AppService,
 } from 'tabby-core';
 import { SettingsTabComponent } from 'tabby-settings';
+import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Observable, Subject, Subscription, merge } from 'rxjs';
 import { takeUntil, debounceTime, take } from 'rxjs/operators';
 import { isExpanded, toggleExpanded } from '../logic/groupCollapse';
 import { countLiveByProfile, dotCount, leavesOf } from '../logic/sessionStatus';
+import { normalizeRowColor } from '../logic/rowTint';
+import {
+  hostProfileGroupModalAvailable,
+  hostProfileModalAvailable,
+  openHostProfileGroupModal,
+  openHostProfileModal,
+} from '../hostProfileModals';
 import { CdkDragDrop, transferArrayItem } from '@angular/cdk/drag-drop';
 
 // Duck-typed shapes of the runtime bits we watch to keep the live-connection dots in sync. A
@@ -68,6 +76,8 @@ interface FolderNode {
   key: string;
   name: string;
   icon?: string; // custom group icon (same semantics as a profile icon: FA class or raw HTML)
+  // Group color from Tabby's own folder editor, used to tint the header row (null = no tint).
+  color?: string;
   profiles: ProfileNode[];
 }
 
@@ -146,6 +156,8 @@ interface FolderNode {
           role="button"
           tabindex="0"
           [class.selected]="selectedFolderKey === folder.key"
+          [class.tinted]="!!folder.color"
+          [style.--mobax-row-tint]="folder.color || null"
           [attr.aria-expanded]="isExpanded(folder.key)"
           (click)="selectFolder(folder)"
           (dblclick)="toggleFolder(folder.key)"
@@ -225,6 +237,8 @@ interface FolderNode {
             role="button"
             tabindex="0"
             [class.selected]="node.id !== '' && node.id === selectedId"
+            [class.tinted]="!!node.color"
+            [style.--mobax-row-tint]="node.color || null"
             [title]="node.subtitle"
             (click)="select(node)"
             (dblclick)="launch(node)"
@@ -418,6 +432,23 @@ interface FolderNode {
       }
       .mobax-profile:focus-visible {
         box-shadow: inset 2px 0 0 var(--bs-primary, #3b82f6);
+      }
+      /* Row tint from the profile's / group's own "Color" field (set in Tabby's edit modals, bound
+         in as --mobax-row-tint). Only background-color is touched, so the selected row keeps its
+         inset accent bar and focus outline; the rising percentages keep hover/selection feedback
+         readable on top of the tint. Each rule outranks its untinted counterpart on specificity
+         (2-3 classes vs 1-2), so it wins regardless of source order. */
+      .mobax-profile.tinted,
+      .mobax-folder-header.tinted {
+        background-color: color-mix(in srgb, var(--mobax-row-tint) 14%, transparent);
+      }
+      .mobax-profile.tinted:hover,
+      .mobax-folder-header.tinted:hover {
+        background-color: color-mix(in srgb, var(--mobax-row-tint) 26%, transparent);
+      }
+      .mobax-profile.tinted.selected,
+      .mobax-folder-header.tinted.selected {
+        background-color: color-mix(in srgb, var(--mobax-row-tint) 38%, transparent);
       }
       .mobax-profile-icon {
         flex: 0 0 auto;
@@ -663,6 +694,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     private app: AppService,
     private sanitizer: DomSanitizer,
     private cdr: ChangeDetectorRef,
+    private modals: NgbModal,
   ) {}
 
   // Tabby's ProfileIconComponent treats an icon starting with '<' as raw HTML/SVG; otherwise it's
@@ -694,7 +726,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     }
     return {
       icon: icon || p.icon || DEFAULT_PROFILE_ICON,
-      color: color || p.color || undefined,
+      color: normalizeRowColor(color) ?? normalizeRowColor(p.color) ?? undefined,
     };
   }
 
@@ -941,6 +973,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       { label: '접속', click: () => this.zone.run(() => this.launch(node)) },
       { type: 'separator' },
       {
+        label: '편집...',
+        enabled: !!node.profile.id && hostProfileModalAvailable(),
+        click: () => this.zone.run(() => void this.editProfile(node)),
+      },
+      {
         label: '이름 변경',
         enabled: !!node.profile.id,
         click: () => this.zone.run(() => this.startRename(node)),
@@ -957,6 +994,22 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     event.preventDefault();
     this.select(node);
     this.platform.popupContextMenu(this.buildMenu(node), event);
+  }
+
+  // Full profile editing (including the row's tint color) is handed to Tabby's own profile modal
+  // rather than reimplemented here — see src/hostProfileModals.ts for how it is reached.
+  async editProfile(node: ProfileNode): Promise<void> {
+    if (!node.profile.id) {
+      return;
+    }
+    const result = await openHostProfileModal(this.modals, this.profilesService, node.profile);
+    if (!result) {
+      return;
+    }
+    await this.profilesService.writeProfile(result);
+    await this.config.save();
+    await this.reload();
+    this.safeDetect();
   }
 
   async confirmDelete(node: ProfileNode): Promise<void> {
@@ -1131,6 +1184,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         click: () => this.zone.run(() => this.openIconPicker(folder)),
       },
       {
+        label: '편집...',
+        enabled: real && hostProfileGroupModalAvailable(),
+        click: () => this.zone.run(() => void this.editFolder(folder)),
+      },
+      {
         label: '삭제',
         enabled: real,
         click: () => this.zone.run(() => void this.confirmDeleteFolder(folder)),
@@ -1142,6 +1200,29 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     event.preventDefault();
     this.selectFolder(folder);
     this.platform.popupContextMenu(this.buildFolderMenu(folder), event);
+  }
+
+  // Folder name / parent / icon / color via Tabby's own group modal. Unlike onIconChosen this goes
+  // through writeProfileGroup (Object.assign), so a field cleared in the modal is written back as
+  // undefined rather than deleted — which normalizeRowColor reads as "no tint" anyway.
+  async editFolder(folder: FolderNode): Promise<void> {
+    if (folder.key === UNGROUPED_KEY) {
+      return;
+    }
+    const groups = await this.profilesService.getProfileGroups();
+    const group = groups.find((g) => g.id === folder.key);
+    // Group deleted elsewhere between the right-click and now: nothing to edit.
+    if (!group) {
+      return;
+    }
+    const result = await openHostProfileGroupModal(this.modals, group);
+    if (!result) {
+      return;
+    }
+    await this.profilesService.writeProfileGroup(result);
+    await this.config.save();
+    await this.reload();
+    this.safeDetect();
   }
 
   onFolderKeydown(event: KeyboardEvent, folder: FolderNode): void {
@@ -1287,9 +1368,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       id: string;
       name?: string;
       icon?: string;
+      color?: string;
     }>;
     const groupNames = new Map<string, string>();
     const groupIcons = new Map<string, string>();
+    const groupColors = new Map<string, string>();
     const buckets = new Map<string, ProfileNode[]>();
     // Seed every real group so empty groups still render (lets you drop sessions into a new folder).
     for (const g of groups) {
@@ -1297,6 +1380,10 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         groupNames.set(g.id, g.name ?? g.id);
         if (g.icon) {
           groupIcons.set(g.id, g.icon);
+        }
+        const color = normalizeRowColor(g.color);
+        if (color) {
+          groupColors.set(g.id, color);
         }
         buckets.set(g.id, []);
       }
@@ -1324,6 +1411,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       key,
       name: groupNames.get(key) ?? key,
       icon: groupIcons.get(key),
+      color: groupColors.get(key),
       profiles: list.sort((a, b) => a.name.localeCompare(b.name)),
     }));
     folders.sort((a, b) => a.name.localeCompare(b.name));
