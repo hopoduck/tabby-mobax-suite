@@ -36,6 +36,26 @@ import {
           (keydown.enter)="$event.stopPropagation(); submit(userInput.value)"
           (keydown.escape)="$event.stopPropagation(); closed.emit()"
         />
+        <div class="mobax-login-as-recent" *ngIf="recentUsers.length">
+          <div class="mobax-login-as-recent-title">최근 사용</div>
+          <div
+            class="mobax-login-as-recent-row"
+            *ngFor="let user of recentUsers"
+            [title]="user + ' (더블클릭하면 바로 접속)'"
+            (click)="fill(user)"
+            (dblclick)="submit(user)"
+          >
+            <span class="mobax-login-as-recent-name">{{ user }}</span>
+            <button
+              type="button"
+              class="mobax-login-as-forget"
+              title="기록에서 제거"
+              (click)="$event.stopPropagation(); forgot.emit(user)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
         <div class="mobax-login-as-actions">
           <button type="button" class="mobax-login-as-btn" (click)="closed.emit()">취소</button>
           <button
@@ -99,6 +119,55 @@ import {
       .mobax-login-as-input:focus {
         border-color: var(--bs-primary, #3b82f6);
       }
+      .mobax-login-as-recent {
+        margin-top: 12px;
+        max-height: 168px;
+        overflow-y: auto;
+      }
+      .mobax-login-as-recent-title {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        opacity: 0.5;
+        margin-bottom: 4px;
+      }
+      .mobax-login-as-recent-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 4px 4px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .mobax-login-as-recent-row:hover {
+        background: rgba(255, 255, 255, 0.07);
+      }
+      .mobax-login-as-recent-name {
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mobax-login-as-forget {
+        flex: none;
+        width: 20px;
+        height: 20px;
+        line-height: 1;
+        padding: 0;
+        background: transparent;
+        border: none;
+        border-radius: 4px;
+        color: inherit;
+        opacity: 0.35;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      .mobax-login-as-forget:hover {
+        opacity: 1;
+        background: var(--mobax-danger, #e5534b);
+        color: #fff;
+      }
       .mobax-login-as-actions {
         display: flex;
         justify-content: flex-end;
@@ -131,8 +200,16 @@ export class LoginAsPromptComponent implements AfterViewInit {
   @Input() target = '';
   /** Username the input starts with — the profile's own user, pre-selected so typing replaces it. */
   @Input() defaultUser = '';
+  /**
+   * Previously used usernames for this profile, newest first (already excluding the profile's own
+   * user). This list is the *management* surface for the history: the context-menu submenu offers
+   * one-click reconnects but a native Electron menu cannot carry a per-item delete affordance.
+   */
+  @Input() recentUsers: string[] = [];
   /** Emits the trimmed username to connect as. */
   @Output() submitted = new EventEmitter<string>();
+  /** Emits a username to drop from the history. The prompt stays open — only the list changes. */
+  @Output() forgot = new EventEmitter<string>();
   @Output() closed = new EventEmitter<void>();
 
   @ViewChild('userInput') private userInput?: ElementRef<HTMLInputElement>;
@@ -149,6 +226,20 @@ export class LoginAsPromptComponent implements AfterViewInit {
   onEscape(event: KeyboardEvent): void {
     event.preventDefault();
     this.closed.emit();
+  }
+
+  /**
+   * Single-click on a recent entry: load it into the input rather than connecting, so a stray click
+   * next to the × button can never launch a session. Double-click connects (see the template).
+   */
+  fill(user: string): void {
+    const input = this.userInput?.nativeElement;
+    if (!input) {
+      return;
+    }
+    input.value = user;
+    input.focus();
+    input.select();
   }
 
   /** An empty/whitespace-only name is not a valid login — treat it as "keep typing". */

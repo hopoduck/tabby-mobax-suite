@@ -23,6 +23,13 @@ export class SidebarConfigProvider extends ConfigProvider {
     mobaxMacros: {
       list: [],
     },
+    // Usernames the sessions tab has launched a saved profile as via "다른 사용자로 접속", so the
+    // row's context menu can offer them again. Flat MRU array of { profileId, user } — see
+    // logic/loginAsHistory.ts for why it is an array rather than a per-profile map. Usernames only;
+    // no credentials are stored here.
+    mobaxLoginAs: {
+      history: [],
+    },
     // Global, plain-text variables; ${name} tokens are substituted into macro command
     // steps at run time. Object-valued key → mutate the `list` leaf (ConfigProxy rule).
     mobaxVariables: {

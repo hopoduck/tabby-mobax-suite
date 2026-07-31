@@ -25,6 +25,13 @@ import { countLiveByProfile, dotCount, leavesOf } from '../logic/sessionStatus';
 import { normalizeRowColor } from '../logic/rowTint';
 import { currentUser, profileAsUser, supportsLoginAs, targetLabel } from '../logic/loginAs';
 import {
+  forgetProfile,
+  LoginAsHistoryEntry,
+  recordLoginAs,
+  removeLoginAs,
+  usersFor,
+} from '../logic/loginAsHistory';
+import {
   hostProfileGroupModalAvailable,
   hostProfileModalAvailable,
   openHostProfileGroupModal,
@@ -309,7 +316,9 @@ interface FolderNode {
         [profileName]="loginAsNode.name"
         [target]="loginAsTarget"
         [defaultUser]="loginAsDefaultUser"
+        [recentUsers]="loginAsRecent"
         (submitted)="onLoginAsSubmitted($event)"
+        (forgot)="onLoginAsForgot($event)"
         (closed)="closeLoginAs()"
       ></login-as-prompt>
     </div>
@@ -674,6 +683,10 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   iconPickerFolder: FolderNode | null = null;
   // Row whose "다른 사용자로 접속..." prompt is open (null = closed).
   loginAsNode: ProfileNode | null = null;
+  // Recent usernames shown inside that prompt. A field rather than a getter so the array identity is
+  // stable across change-detection passes (a getter would rebuild it every pass and churn the
+  // *ngFor); refreshed when the prompt opens and after a per-entry delete.
+  loginAsRecent: string[] = [];
 
   // Cache trusted SafeHtml per raw-SVG icon string (only built for custom SVG icons).
   private iconHtmlCache = new Map<string, SafeHtml>();
@@ -941,6 +954,9 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       );
       this.safeDetect();
     }
+    if (asUser) {
+      this.rememberLoginAs(node, asUser);
+    }
     void this.profilesService.launchProfile(
       asUser ? profileAsUser(node.profile, asUser) : node.profile,
     );
@@ -961,12 +977,14 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       return;
     }
     this.loginAsNode = node;
+    this.loginAsRecent = this.recentUsersFor(node);
     // ApplicationRef-attached view — repaint explicitly (same reason as select()).
     this.safeDetect();
   }
 
   closeLoginAs(): void {
     this.loginAsNode = null;
+    this.loginAsRecent = [];
     this.safeDetect();
     this.focusSelectedRow();
   }
@@ -974,11 +992,52 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   onLoginAsSubmitted(user: string): void {
     const node = this.loginAsNode;
     this.loginAsNode = null;
+    this.loginAsRecent = [];
     if (node) {
       this.launch(node, user);
     }
     this.safeDetect();
     this.focusSelectedRow();
+  }
+
+  // Per-entry delete from inside the prompt: the prompt stays open, only its list shrinks. This is
+  // the only place the history can be pruned by hand — a native Electron context menu has no room
+  // for a per-item delete affordance.
+  onLoginAsForgot(user: string): void {
+    const node = this.loginAsNode;
+    if (!node) {
+      return;
+    }
+    this.writeLoginAsHistory(removeLoginAs(this.loginAsHistory, node.profile.id, user));
+    this.loginAsRecent = this.recentUsersFor(node);
+    this.safeDetect();
+  }
+
+  // --- login-as history (config.store.mobaxLoginAs.history) --------------------------------------
+
+  private get loginAsHistory(): LoginAsHistoryEntry[] {
+    return (this.config.store.mobaxLoginAs?.history ?? []) as LoginAsHistoryEntry[];
+  }
+
+  // Object-valued config key → mutate the `history` leaf, never assign the key (ConfigProxy rule).
+  private writeLoginAsHistory(history: LoginAsHistoryEntry[]): void {
+    Object.assign(this.config.store.mobaxLoginAs, { history });
+    this.config.save();
+  }
+
+  // Only an actual *other* user is worth remembering: launching as the profile's own username is
+  // just "접속", and offering it back under "다른 사용자로 접속" would be nonsense.
+  private rememberLoginAs(node: ProfileNode, user: string): void {
+    const id = node.profile.id;
+    if (!id || user.trim() === currentUser(node.profile)) {
+      return;
+    }
+    this.writeLoginAsHistory(recordLoginAs(this.loginAsHistory, id, user));
+  }
+
+  /** MRU usernames previously used for this row, minus the profile's own current user. */
+  private recentUsersFor(node: ProfileNode): string[] {
+    return usersFor(this.loginAsHistory, node.profile.id, currentUser(node.profile));
   }
 
   isLaunching(id: string): boolean {
@@ -1029,14 +1088,39 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     return this.launchingIds.delete(id);
   }
 
+  // "다른 사용자로 접속": a plain item that opens the prompt until this row has history, then a
+  // submenu whose first entry is that prompt and whose remaining entries re-launch a previously used
+  // username in one click. Staying flat while empty keeps the first-time flow identical to before.
+  // (Tabby's ElectronPlatformService.rewrapMenuItemOptions maps `submenu` recursively, so the
+  // nested click handlers are zone-wrapped just like top-level ones.)
+  private buildLoginAsMenuItem(node: ProfileNode): MenuItemOptions {
+    if (!supportsLoginAs(node.profile)) {
+      return { label: '다른 사용자로 접속...', enabled: false };
+    }
+    const recent = this.recentUsersFor(node);
+    if (!recent.length) {
+      return {
+        label: '다른 사용자로 접속...',
+        click: () => this.zone.run(() => this.openLoginAs(node)),
+      };
+    }
+    return {
+      label: '다른 사용자로 접속',
+      submenu: [
+        { label: '사용자 입력...', click: () => this.zone.run(() => this.openLoginAs(node)) },
+        { type: 'separator' },
+        ...recent.map((user) => ({
+          label: user,
+          click: () => this.zone.run(() => this.launch(node, user)),
+        })),
+      ],
+    };
+  }
+
   buildMenu(node: ProfileNode): MenuItemOptions[] {
     return [
       { label: '접속', click: () => this.zone.run(() => this.launch(node)) },
-      {
-        label: '다른 사용자로 접속...',
-        enabled: supportsLoginAs(node.profile),
-        click: () => this.zone.run(() => this.openLoginAs(node)),
-      },
+      this.buildLoginAsMenuItem(node),
       { type: 'separator' },
       {
         label: '편집...',
@@ -1093,6 +1177,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       return;
     }
     await this.profilesService.deleteProfile(node.profile);
+    // Drop this row's login-as history alongside the profile so no orphan entries accumulate in the
+    // config; the shared config.save() below persists both writes.
+    Object.assign(this.config.store.mobaxLoginAs, {
+      history: forgetProfile(this.loginAsHistory, node.profile.id),
+    });
     this.config.save();
     await this.reload();
   }
