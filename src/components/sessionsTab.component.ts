@@ -1093,6 +1093,11 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   // username in one click. Staying flat while empty keeps the first-time flow identical to before.
   // (Tabby's ElectronPlatformService.rewrapMenuItemOptions maps `submenu` recursively, so the
   // nested click handlers are zone-wrapped just like top-level ones.)
+  //
+  // The submenu's first entry says "기록 관리" as well as "사용자 입력" because the prompt is the
+  // only place history can be deleted — a native Electron menu cannot carry a per-item delete
+  // affordance, so without the label nothing tells the user where deletion lives. It needs no
+  // condition of its own: that entry exists only in the has-history branch.
   private buildLoginAsMenuItem(node: ProfileNode): MenuItemOptions {
     if (!supportsLoginAs(node.profile)) {
       return { label: '다른 사용자로 접속...', enabled: false };
@@ -1107,7 +1112,10 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     return {
       label: '다른 사용자로 접속',
       submenu: [
-        { label: '사용자 입력...', click: () => this.zone.run(() => this.openLoginAs(node)) },
+        {
+          label: '사용자 입력 / 기록 관리...',
+          click: () => this.zone.run(() => this.openLoginAs(node)),
+        },
         { type: 'separator' },
         ...recent.map((user) => ({
           label: user,
