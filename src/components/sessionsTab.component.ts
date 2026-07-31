@@ -5,6 +5,7 @@ import {
   NgZone,
   ElementRef,
   ChangeDetectorRef,
+  Injector,
 } from '@angular/core';
 import {
   ProfilesService,
@@ -14,6 +15,7 @@ import {
   PlatformService,
   MenuItemOptions,
   AppService,
+  NotificationsService,
 } from 'tabby-core';
 import { SettingsTabComponent } from 'tabby-settings';
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap';
@@ -38,6 +40,20 @@ import {
   openHostProfileModal,
 } from '../hostProfileModals';
 import { CdkDragDrop, transferArrayItem } from '@angular/cdk/drag-drop';
+import { getRemoteDialog } from '../electronDialog';
+import { hostPasswordStorage } from '../hostPasswordStorage';
+import { writeFileSync, readFileSync } from 'fs';
+import {
+  ProfileLike,
+  GroupLike,
+  buildProfileExport,
+  buildProfileSubsetExport,
+  serializeProfileExport,
+  parseProfileImport,
+  countProfileConflicts,
+  applyProfileImport,
+  isProfileParseOk,
+} from '../logic/profileIO';
 
 // Duck-typed shapes of the runtime bits we watch to keep the live-connection dots in sync. A
 // terminal leaf re-emits sessionChanged$ on connect/disconnect/reconnect; the session itself
@@ -68,6 +84,12 @@ const LAUNCH_INDICATOR_TIMEOUT_MS = 30000;
 // reused/multiplexed connection just opening a new channel). Without this floor a fast connect flips
 // the dot amber→green within a frame or two and reads as "instantly green" — no perceptible feedback.
 const MIN_CONNECTING_VISIBLE_MS = 600;
+
+// Fallback id for an imported profile/folder that arrives without one. Normal imports keep the id
+// they came with — it is what macro scopes and login-as history are bound to.
+function genProfileId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
 
 interface ProfileNode {
   profile: PartialProfile<Profile>;
@@ -140,6 +162,13 @@ interface FolderNode {
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path
               d="M9.405 1.05c-.413-1.4-2.397-1.4-2.81 0l-.1.34a1.464 1.464 0 0 1-2.105.872l-.31-.17c-1.283-.698-2.686.705-1.987 1.987l.169.311c.446.82.023 1.841-.872 2.105l-.34.1c-1.4.413-1.4 2.397 0 2.81l.34.1a1.464 1.464 0 0 1 .872 2.105l-.17.31c-.698 1.283.705 2.686 1.987 1.987l.311-.169a1.464 1.464 0 0 1 2.105.872l.1.34c.413 1.4 2.397 1.4 2.81 0l.1-.34a1.464 1.464 0 0 1 2.105-.872l.31.17c1.283.698 2.686-.705 1.987-1.987l-.169-.311a1.464 1.464 0 0 1 .872-2.105l.34-.1c1.4-.413 1.4-2.397 0-2.81l-.34-.1a1.464 1.464 0 0 1-.872-2.105l.17-.31c.698-1.283-.705-2.686-1.987-1.987l-.311.169a1.464 1.464 0 0 1-2.105-.872l-.1-.34zM8 10.93a2.929 2.929 0 1 1 0-5.86 2.929 2.929 0 0 1 0 5.858z"
+            />
+          </svg>
+        </button>
+        <button class="mobax-tool-btn" (click)="openMoreMenu($event)" title="더보기">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path
+              d="M9.5 13a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"
             />
           </svg>
         </button>
@@ -729,6 +758,8 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     private sanitizer: DomSanitizer,
     private cdr: ChangeDetectorRef,
     private modals: NgbModal,
+    private injector: Injector,
+    private notifications: NotificationsService,
   ) {}
 
   // Tabby's ProfileIconComponent treats an icon starting with '<' as raw HTML/SVG; otherwise it's
@@ -1145,6 +1176,12 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         enabled: !!node.profile.id,
         click: () => this.zone.run(() => void this.confirmDelete(node)),
       },
+      { type: 'separator' },
+      {
+        label: '선택 항목 내보내기...',
+        enabled: !!node.profile.id,
+        click: () => this.zone.run(() => void this.exportProfiles([node.id], node.name)),
+      },
     ];
   }
 
@@ -1356,6 +1393,18 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         enabled: real,
         click: () => this.zone.run(() => void this.confirmDeleteFolder(folder)),
       },
+      { type: 'separator' },
+      {
+        label: '선택 항목 내보내기...',
+        enabled: folder.profiles.length > 0,
+        click: () =>
+          this.zone.run(() =>
+            void this.exportProfiles(
+              folder.profiles.map((n) => n.id),
+              folder.name,
+            ),
+          ),
+      },
     ];
   }
 
@@ -1476,6 +1525,178 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         inputs: { activeTab: 'profiles' },
       });
     }
+  }
+
+  // --- 내보내기 / 불러오기 ------------------------------------------------------------------
+
+  // Overflow "⋮" menu for the toolbar, holding the whole-list import/export so the toolbar row
+  // stays icon-only (matching the Macros tab). Click fires outside Angular's zone → zone.run.
+  openMoreMenu(event: MouseEvent): void {
+    event.preventDefault();
+    const menu: MenuItemOptions[] = [
+      { label: '내보내기...', click: () => this.zone.run(() => void this.exportProfiles()) },
+      { label: '불러오기...', click: () => this.zone.run(() => void this.importProfiles()) },
+    ];
+    this.platform.popupContextMenu(menu, event);
+  }
+
+  private dateStamp(): string {
+    const d = new Date();
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+  }
+
+  /** Strip what Windows/macOS reject in a filename, so a folder name can seed the default path. */
+  private fileSlug(label: string): string {
+    return label
+      .replace(/[\\/:*?"<>|]/g, '')
+      .trim()
+      .slice(0, 40);
+  }
+
+  // The persisted lists are the export source (not getProfiles()) so export and import are exact
+  // mirrors of each other: everything written back on import came out of these same two keys.
+  private storedProfiles(): ProfileLike[] {
+    return JSON.parse(JSON.stringify(this.config.store.profiles ?? [])) as ProfileLike[];
+  }
+
+  private storedGroups(): GroupLike[] {
+    return JSON.parse(JSON.stringify(this.config.store.groups ?? [])) as GroupLike[];
+  }
+
+  /**
+   * Inline each SSH profile's remembered password into `options.password`. Tabby keeps those in the
+   * vault / OS credential store rather than on the profile (see src/hostPasswordStorage.ts), so
+   * without this a shared file would arrive with no credentials at all. A profile that already
+   * carries an inline password keeps it; anything unreadable is simply left without one.
+   */
+  private async inlineStoredPasswords(profiles: ProfileLike[]): Promise<ProfileLike[]> {
+    const storage = hostPasswordStorage(this.injector);
+    if (!storage) {
+      return profiles;
+    }
+    const out: ProfileLike[] = [];
+    for (const p of profiles) {
+      const options = p.options as { user?: string; host?: string; password?: string } | undefined;
+      if (!String(p.type ?? '').startsWith('ssh') || !options?.host || !options.user || options.password) {
+        out.push(p);
+        continue;
+      }
+      // Vault locked / keytar unavailable for this entry → export it without a password.
+      const password = await storage.loadPassword(p).catch(() => null);
+      out.push(password ? { ...p, options: { ...options, password } } : p);
+    }
+    return out;
+  }
+
+  /** No ids = the whole list; otherwise just those profiles plus the folders they sit in. */
+  async exportProfiles(profileIds?: string[], label?: string): Promise<void> {
+    const dialog = getRemoteDialog();
+    if (!dialog) {
+      this.notifications.error('내보내기 불가', 'Electron 대화상자를 사용할 수 없습니다.');
+      return;
+    }
+    const profiles = await this.inlineStoredPasswords(this.storedProfiles());
+    const groups = this.storedGroups();
+    const file = profileIds
+      ? buildProfileSubsetExport(profiles, groups, profileIds)
+      : buildProfileExport(profiles, groups);
+    if (!file.profiles.length) {
+      this.notifications.error('내보내기 불가', '내보낼 프로필이 없습니다.');
+      return;
+    }
+    const slug = label ? this.fileSlug(label) : '';
+    const res = await dialog.showSaveDialog({
+      title: '프로필 내보내기',
+      defaultPath: `tabby-profiles-${slug ? slug + '-' : ''}${this.dateStamp()}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) {
+      return;
+    }
+    try {
+      writeFileSync(res.filePath, serializeProfileExport(file), 'utf8');
+    } catch (err) {
+      this.notifications.error('내보내기 실패', String((err as Error)?.message ?? err));
+      return;
+    }
+    this.notifications.notice(
+      `내보내기 완료: 프로필 ${file.profiles.length}개, 폴더 ${file.groups.length}개`,
+    );
+  }
+
+  async importProfiles(): Promise<void> {
+    const dialog = getRemoteDialog();
+    if (!dialog) {
+      this.notifications.error('불러오기 불가', 'Electron 대화상자를 사용할 수 없습니다.');
+      return;
+    }
+    const res = await dialog.showOpenDialog({
+      title: '프로필 불러오기',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (res.canceled || !res.filePaths?.length) {
+      return;
+    }
+    let text: string;
+    try {
+      text = readFileSync(res.filePaths[0], 'utf8');
+    } catch (err) {
+      this.notifications.error('불러오기 실패', String((err as Error)?.message ?? err));
+      return;
+    }
+    const parsed = parseProfileImport(text);
+    if (!isProfileParseOk(parsed)) {
+      await this.platform.showMessageBox({
+        type: 'error',
+        message: '불러오기 실패',
+        detail: parsed.error,
+        buttons: ['확인'],
+        defaultId: 0,
+      });
+      return;
+    }
+    const existing = { profiles: this.storedProfiles(), groups: this.storedGroups() };
+    const incoming = { profiles: parsed.profiles, groups: parsed.groups };
+    const conflicts = countProfileConflicts(existing, incoming);
+    const detail =
+      `프로필 ${incoming.profiles.length}개, 폴더 ${incoming.groups.length}개\n` +
+      `이미 있는 항목 ${conflicts}개` +
+      (parsed.skipped ? `\n형식 오류로 건너뛴 항목 ${parsed.skipped}개` : '');
+    const choice = await this.platform.showMessageBox({
+      type: 'warning',
+      message: '프로필 불러오기',
+      detail,
+      buttons: ['전체 교체', '병합·덮어쓰기', '병합·건너뛰기', '취소'],
+      defaultId: 1,
+      cancelId: 3,
+    });
+    let mode: 'replace' | 'merge';
+    let onConflict: 'overwrite' | 'skip';
+    if (choice.response === 0) {
+      mode = 'replace';
+      onConflict = 'overwrite';
+    } else if (choice.response === 1) {
+      mode = 'merge';
+      onConflict = 'overwrite';
+    } else if (choice.response === 2) {
+      mode = 'merge';
+      onConflict = 'skip';
+    } else {
+      return;
+    }
+    const next = applyProfileImport(existing, incoming, { mode, onConflict }, genProfileId);
+    // `profiles` / `groups` are array-valued config keys, so they are writable leaves on the
+    // ConfigProxy — Tabby's own ProfilesService assigns them the same way (deleteProfile et al).
+    this.config.store.profiles = next.profiles;
+    this.config.store.groups = next.groups;
+    await this.config.save();
+    await this.reload();
+    this.safeDetect();
+    this.notifications.notice(
+      `불러오기 완료: 프로필 ${next.profiles.length}개, 폴더 ${next.groups.length}개`,
+    );
   }
 
   get canModifySelection(): boolean {
