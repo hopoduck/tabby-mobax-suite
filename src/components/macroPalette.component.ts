@@ -229,8 +229,12 @@ export class MacroPaletteComponent {
     });
   }
 
+  // Closing always hands the keyboard back to the terminal — the palette's search input held
+  // DOM focus, so without this even a plain Esc leaves the user unable to type until they click
+  // the terminal. Covers the run path too (runAt closes first); the double focus() is a no-op.
   close(): void {
     this.visible = false;
+    this.runner.focusActiveTerminal();
   }
 
   toggle(): void {

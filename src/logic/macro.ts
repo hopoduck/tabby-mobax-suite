@@ -125,11 +125,33 @@ export function applyVisibleReorder<T>(
 
 // Duck-typed terminal leaf: any BaseTerminalTabComponent (SSH or local) exposes
 // sendInput(); session.open guards against typing into a not-yet-connected shell.
+// `frontend` is the tab's Frontend (xterm) — the only thing that owns DOM focus.
 export interface TerminalLeafLike {
   sendInput?: (data: string) => void;
   session?: { open?: boolean } | null;
+  frontend?: { focus?: () => void } | null;
 }
 
 export function isTerminalLeaf(leaf: TerminalLeafLike | null | undefined): boolean {
   return typeof leaf?.sendInput === 'function' && leaf?.session?.open === true;
+}
+
+/**
+ * Hand DOM focus back to the terminal. Sending a macro only pushes bytes into the session —
+ * the keyboard focus stays wherever the UI that triggered it lives (the palette's search input,
+ * a macro row), so without this the user has to click the terminal before they can type again.
+ * Mirrors what Tabby itself does on tab focus (`baseTerminalTab` → `frontend.focus()`), and
+ * XTermFrontend.focus() defers by a tick, so calling it while an overlay is still mounted is
+ * safe — the focus lands after Angular has torn the overlay down.
+ *
+ * Deliberately not gated on `isTerminalLeaf`: a still-connecting terminal should be focusable
+ * too. No frontend (settings tab, welcome tab, split not laid out yet) = silent no-op.
+ */
+export function focusTerminalLeaf(leaf: TerminalLeafLike | null | undefined): boolean {
+  const focus = leaf?.frontend?.focus;
+  if (typeof focus !== 'function') {
+    return false;
+  }
+  focus.call(leaf!.frontend);
+  return true;
 }

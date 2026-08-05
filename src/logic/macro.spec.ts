@@ -8,6 +8,7 @@ import {
   macrosForProfile,
   applyVisibleReorder,
   isTerminalLeaf,
+  focusTerminalLeaf,
   Macro,
 } from './macro';
 
@@ -154,5 +155,34 @@ describe('isTerminalLeaf', () => {
 
   it('false for null', () => {
     expect(isTerminalLeaf(null)).toBe(false);
+  });
+});
+
+describe('focusTerminalLeaf', () => {
+  // focus() is invoked off a destructured reference, so it must be called with the frontend as
+  // receiver — a bare focus() would leave `this` undefined and throw here (xterm's real
+  // focus() dereferences this.xterm).
+  it('calls frontend.focus() bound to the frontend', () => {
+    const frontend = {
+      focused: false,
+      focus(this: { focused: boolean }): void {
+        this.focused = true;
+      },
+    };
+    expect(focusTerminalLeaf({ sendInput: () => undefined, frontend })).toBe(true);
+    expect(frontend.focused).toBe(true);
+  });
+
+  it('focuses a not-yet-connected terminal too (not gated on session.open)', () => {
+    let calls = 0;
+    const leaf = { session: { open: false }, frontend: { focus: () => void calls++ } };
+    expect(focusTerminalLeaf(leaf)).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it('no-ops for a leaf without a frontend (settings/welcome tab)', () => {
+    expect(focusTerminalLeaf({ sendInput: () => undefined })).toBe(false);
+    expect(focusTerminalLeaf({ frontend: null })).toBe(false);
+    expect(focusTerminalLeaf(null)).toBe(false);
   });
 });
