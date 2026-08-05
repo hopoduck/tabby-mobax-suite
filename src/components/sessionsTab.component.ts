@@ -54,6 +54,7 @@ import {
   applyProfileImport,
   isProfileParseOk,
 } from '../logic/profileIO';
+import { PasswordProfileLike, withStoredPasswords } from '../logic/profilePasswords';
 
 // Duck-typed shapes of the runtime bits we watch to keep the live-connection dots in sync. A
 // terminal leaf re-emits sessionChanged$ on connect/disconnect/reconnect; the session itself
@@ -1567,26 +1568,30 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
   /**
    * Inline each SSH profile's remembered password into `options.password`. Tabby keeps those in the
    * vault / OS credential store rather than on the profile (see src/hostPasswordStorage.ts), so
-   * without this a shared file would arrive with no credentials at all. A profile that already
-   * carries an inline password keeps it; anything unreadable is simply left without one.
+   * without this a shared file would arrive with no credentials at all.
+   *
+   * The lookup runs against the **defaults-resolved** profile, never the raw stored one: the
+   * storage key is `{ user, host, port }`, and a stored profile routinely has neither `user` nor
+   * `port` — Tabby fills them from `SSHProfilesService.configDefaults` (`root`, `22`) and the
+   * group/global defaults. `getConfigProxyForProfile` is the same merge Tabby's own profile-edit
+   * dialog uses to decide "이 연결에 대해 저장된 비밀번호가 있습니다". Resolving is what makes those
+   * userless rows export with their password instead of prompting again after import; the decision
+   * logic + the write-back onto the raw profile live in logic/profilePasswords.ts.
    */
   private async inlineStoredPasswords(profiles: ProfileLike[]): Promise<ProfileLike[]> {
     const storage = hostPasswordStorage(this.injector);
     if (!storage) {
       return profiles;
     }
-    const out: ProfileLike[] = [];
-    for (const p of profiles) {
-      const options = p.options as { user?: string; host?: string; password?: string } | undefined;
-      if (!String(p.type ?? '').startsWith('ssh') || !options?.host || !options.user || options.password) {
-        out.push(p);
-        continue;
-      }
+    return withStoredPasswords(
+      profiles,
+      (p) =>
+        this.profilesService.getConfigProxyForProfile(
+          p as unknown as PartialProfile<Profile>,
+        ) as unknown as PasswordProfileLike,
       // Vault locked / keytar unavailable for this entry → export it without a password.
-      const password = await storage.loadPassword(p).catch(() => null);
-      out.push(password ? { ...p, options: { ...options, password } } : p);
-    }
-    return out;
+      (resolved) => storage.loadPassword(resolved),
+    );
   }
 
   /** No ids = the whole list; otherwise just those profiles plus the folders they sit in. */
