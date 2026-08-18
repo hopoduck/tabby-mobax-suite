@@ -7,6 +7,8 @@ import {
   filterMacros,
   macrosForProfile,
   applyVisibleReorder,
+  copyMacroName,
+  duplicateMacro,
   isTerminalLeaf,
   focusTerminalLeaf,
   Macro,
@@ -184,5 +186,84 @@ describe('focusTerminalLeaf', () => {
     expect(focusTerminalLeaf({ sendInput: () => undefined })).toBe(false);
     expect(focusTerminalLeaf({ frontend: null })).toBe(false);
     expect(focusTerminalLeaf(null)).toBe(false);
+  });
+});
+
+describe('copyMacroName', () => {
+  it('appends the copy suffix when the name is free', () => {
+    expect(copyMacroName('배포', ['배포'])).toBe('배포 (복사본)');
+  });
+
+  it('numbers the copy when the plain copy name is taken', () => {
+    expect(copyMacroName('배포', ['배포', '배포 (복사본)'])).toBe('배포 (복사본 2)');
+  });
+
+  it('keeps counting past existing numbered copies', () => {
+    expect(copyMacroName('배포', ['배포', '배포 (복사본)', '배포 (복사본 2)'])).toBe(
+      '배포 (복사본 3)',
+    );
+  });
+
+  it('does not nest suffixes when duplicating a copy', () => {
+    expect(copyMacroName('배포 (복사본)', ['배포', '배포 (복사본)'])).toBe('배포 (복사본 2)');
+  });
+
+  it('strips a numbered suffix too, so the base name is reused', () => {
+    expect(copyMacroName('배포 (복사본 2)', ['배포', '배포 (복사본)', '배포 (복사본 2)'])).toBe(
+      '배포 (복사본 3)',
+    );
+  });
+
+  it('fills a gap left by a deleted copy', () => {
+    expect(copyMacroName('배포', ['배포', '배포 (복사본 2)'])).toBe('배포 (복사본)');
+  });
+
+  it('leaves an unrelated name alone', () => {
+    expect(copyMacroName('배포', ['재시작'])).toBe('배포 (복사본)');
+  });
+});
+
+describe('duplicateMacro', () => {
+  const source: Macro = {
+    id: 'm1',
+    name: '배포',
+    profileId: 'p1',
+    steps: [
+      { id: 's1', type: 'command', text: 'ls', enter: true, delayMs: 300 },
+      { id: 's2', type: 'key', key: 'ctrl-c', delayMs: 0 },
+    ],
+  };
+
+  it('gives the copy a fresh macro id and fresh step ids', () => {
+    let n = 0;
+    const copy = duplicateMacro(source, ['배포'], () => `new${++n}`);
+    expect(copy.id).toBe('new1');
+    expect(copy.steps.map((s) => s.id)).toEqual(['new2', 'new3']);
+  });
+
+  it('names the copy with the copy suffix', () => {
+    const copy = duplicateMacro(source, ['배포'], () => 'x');
+    expect(copy.name).toBe('배포 (복사본)');
+  });
+
+  it('keeps the steps, their options and the scope', () => {
+    const copy = duplicateMacro(source, ['배포'], () => 'x');
+    expect(copy.profileId).toBe('p1');
+    expect(copy.steps).toHaveLength(2);
+    expect(copy.steps[0]).toMatchObject({ type: 'command', text: 'ls', enter: true, delayMs: 300 });
+    expect(copy.steps[1]).toMatchObject({ type: 'key', key: 'ctrl-c', delayMs: 0 });
+  });
+
+  it('keeps a global macro global', () => {
+    const copy = duplicateMacro({ ...source, profileId: null }, [], () => 'x');
+    expect(copy.profileId).toBeNull();
+  });
+
+  it('does not share step objects with the original', () => {
+    let n = 0;
+    const copy = duplicateMacro(source, ['배포'], () => `new${++n}`);
+    (copy.steps[0] as { text: string }).text = 'rm -rf /';
+    expect((source.steps[0] as { text: string }).text).toBe('ls');
+    expect(source.steps[0].id).toBe('s1');
   });
 });

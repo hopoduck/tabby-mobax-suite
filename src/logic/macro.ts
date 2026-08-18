@@ -123,6 +123,33 @@ export function applyVisibleReorder<T>(
   return result;
 }
 
+// Name for a duplicated macro: "배포" → "배포 (복사본)", and when that is taken,
+// "배포 (복사본 2)", "배포 (복사본 3)"… Duplicating a copy strips the existing suffix first so
+// names never nest ("배포 (복사본) (복사본)"), which also means a copy of a copy reuses the base.
+const COPY_SUFFIX_RE = / \(복사본(?: \d+)?\)$/;
+
+export function copyMacroName(name: string, existingNames: string[]): string {
+  const base = name.replace(COPY_SUFFIX_RE, '') || name;
+  const taken = new Set(existingNames);
+  let candidate = `${base} (복사본)`;
+  // At most existingNames.length candidates can be taken, so this always terminates.
+  for (let n = 2; taken.has(candidate); n++) {
+    candidate = `${base} (복사본 ${n})`;
+  }
+  return candidate;
+}
+
+// Deep copy of a macro with fresh ids (macro + every step, so nothing is shared with the
+// original) and a non-colliding name. makeId is injected to keep this pure/testable.
+export function duplicateMacro(m: Macro, existingNames: string[], makeId: () => string): Macro {
+  return {
+    id: makeId(),
+    name: copyMacroName(m.name, existingNames),
+    profileId: m.profileId ?? null,
+    steps: m.steps.map((s) => ({ ...s, id: makeId() })),
+  };
+}
+
 // Duck-typed terminal leaf: any BaseTerminalTabComponent (SSH or local) exposes
 // sendInput(); session.open guards against typing into a not-yet-connected shell.
 // `frontend` is the tab's Frontend (xterm) — the only thing that owns DOM focus.

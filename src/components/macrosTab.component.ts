@@ -17,6 +17,7 @@ import {
   CommandStep,
   macrosForProfile,
   applyVisibleReorder,
+  duplicateMacro,
 } from '../logic/macro';
 import { buildVarMap } from '../logic/variables';
 import { activeScopeKey } from '../logic/activeSession';
@@ -473,6 +474,9 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
   macros: Macro[] = [];
   selectedId: string | null = null;
   draft: Macro | null = null;
+  // Set only while editing a freshly duplicated macro: the id of the macro it was copied from, so
+  // saveDraft() drops the copy right below its original instead of at the end of the list.
+  private draftInsertAfterId: string | null = null;
   keyOptions = KEY_OPTIONS;
   // Editor variable chips: track the command input the caret is in so a chip can splice
   // ${name} at the caret. Both reset when leaving edit mode.
@@ -587,6 +591,7 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
       steps: [],
       profileId: activeScopeKey(this.app.activeTab),
     };
+    this.draftInsertAfterId = null;
     this.mode = 'edit';
   }
 
@@ -597,8 +602,26 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
       this.draft = JSON.parse(JSON.stringify(m));
       // Legacy macros have no profileId; normalize to null so the selector binds the global option.
       this.draft!.profileId = m.profileId ?? null;
+      this.draftInsertAfterId = null;
       this.mode = 'edit';
     }
+  }
+
+  // Duplicate = a fresh-id deep copy named "… (복사본)", opened straight in the editor. Like
+  // newMacro() it is not written to the list until 저장, so cancelling discards it; the recorded
+  // source id makes saveDraft() place it right below the original.
+  duplicateSelected(): void {
+    const m = this.macros.find((x) => x.id === this.selectedId);
+    if (!m) {
+      return;
+    }
+    this.draft = duplicateMacro(
+      m,
+      this.macros.map((x) => x.name),
+      genId,
+    );
+    this.draftInsertAfterId = m.id;
+    this.mode = 'edit';
   }
 
   async deleteSelected(): Promise<void> {
@@ -623,6 +646,7 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
 
   cancelEdit(): void {
     this.draft = null;
+    this.draftInsertAfterId = null;
     this.focusedCommand = null;
     this.focusedInput = null;
     this.mode = 'list';
@@ -637,10 +661,18 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
     if (idx >= 0) {
       this.macros[idx] = this.draft;
     } else {
-      this.macros.push(this.draft);
+      const after = this.draftInsertAfterId
+        ? this.macros.findIndex((x) => x.id === this.draftInsertAfterId)
+        : -1;
+      if (after >= 0) {
+        this.macros.splice(after + 1, 0, this.draft);
+      } else {
+        this.macros.push(this.draft);
+      }
     }
     this.selectedId = this.draft.id;
     this.persist();
+    this.draftInsertAfterId = null;
     this.draft = null;
     this.focusedCommand = null;
     this.focusedInput = null;
@@ -900,6 +932,7 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
       { label: '실행', click: () => this.zone.run(() => this.run(m)) },
       { type: 'separator' },
       { label: '편집', click: () => this.zone.run(() => this.editSelected()) },
+      { label: '복제', click: () => this.zone.run(() => this.duplicateSelected()) },
       { label: '삭제', click: () => this.zone.run(() => void this.deleteSelected()) },
     ];
     this.platform.popupContextMenu(menu, event);
