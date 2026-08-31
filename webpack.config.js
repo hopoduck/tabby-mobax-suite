@@ -1,4 +1,7 @@
 const path = require('path');
+const { DefinePlugin } = require('webpack');
+
+const { version } = require('./package.json');
 
 module.exports = (_env, argv) => ({
   target: 'node',
@@ -22,6 +25,10 @@ module.exports = (_env, argv) => ({
       },
     ],
   },
+  plugins: [
+    // src/version.ts reads this to show the plugin version in the settings tab.
+    new DefinePlugin({ __PLUGIN_VERSION__: JSON.stringify(version) }),
+  ],
   externals: [
     '@angular/animations',
     '@angular/common',

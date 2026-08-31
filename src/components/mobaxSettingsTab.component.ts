@@ -3,6 +3,7 @@ import { Component } from '@angular/core';
 import { ConfigService } from 'tabby-core';
 import { getRemoteDialog } from '../electronDialog';
 import { matchPreset, resolvePresets, PresetId } from '../logic/editorPresets';
+import { PLUGIN_VERSION } from '../version';
 
 type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
 
@@ -10,6 +11,11 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
   selector: 'mobax-settings-tab',
   template: `
     <div class="content-box">
+      <div class="version-row">
+        <span class="plugin-name">MobaX Suite</span>
+        <span class="plugin-version">v{{ version }}</span>
+      </div>
+
       <h3>사이드바 탭</h3>
       <p class="hint">
         레일에 표시할 항목을 선택합니다. 끄면 아이콘이 숨겨지고, 해당 기능의 서버 프로브/폴링도
@@ -105,6 +111,22 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
       h3.section {
         margin-top: 24px;
       }
+      .version-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+      }
+      .plugin-name {
+        font-weight: 600;
+      }
+      .plugin-version {
+        font-family: monospace;
+        font-size: 12px;
+        opacity: 0.7;
+      }
       .hint {
         opacity: 0.7;
         font-size: 12px;
@@ -158,6 +180,8 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
   ],
 })
 export class MobaxSettingsTabComponent {
+  readonly version = PLUGIN_VERSION;
+
   constructor(private config: ConfigService) {}
 
   get tabs(): {
