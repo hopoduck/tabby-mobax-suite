@@ -14,6 +14,7 @@ import { SidebarConfigProvider } from './config';
 import { SidebarService } from './services/sidebar.service';
 import { StatusBarService } from './services/statusBar.service';
 import { TransferService } from './services/transfer.service';
+import { OsDetectService } from './services/osDetect.service';
 import { SidebarHostComponent } from './components/sidebarHost.component';
 import { SessionsTabComponent } from './components/sessionsTab.component';
 import { SftpTabComponent } from './components/sftpTab.component';
@@ -51,6 +52,7 @@ export class SidebarBootstrap {
     private hotkeys: HotkeysService,
     private notifications: NotificationsService,
     private config: ConfigService,
+    private osDetect: OsDetectService,
   ) {
     setNotifier((msg) => this.notifications.error(msg));
     this.app.ready$.subscribe(() => {
@@ -58,6 +60,9 @@ export class SidebarBootstrap {
         this.sidebar.initialize();
         this.statusBar.initialize();
         this.palette.mount();
+        // Runs regardless of which rail items are enabled — the Sessions list reads its cache, but
+        // the cache is only ever filled while a session is connected.
+        this.osDetect.initialize();
       }, 1000);
     });
     this.hotkeys.hotkey$.subscribe((id) => {
@@ -85,6 +90,7 @@ export class SidebarBootstrap {
     StatusBarService,
     MacroPaletteService,
     TransferService,
+    OsDetectService,
     SidebarBootstrap,
   ],
   declarations: [

@@ -30,6 +30,13 @@ export class SidebarConfigProvider extends ConfigProvider {
     mobaxLoginAs: {
       history: [],
     },
+    // Distro detected the last time each saved profile was connected, so the Sessions list can show
+    // that server's logo while it is offline. Flat array of { profileId, slug } for the same reason
+    // mobaxLoginAs.history is one — see logic/osIconCache.ts. Refreshed on every connection; only
+    // slugs OS_ICONS can render are ever stored.
+    mobaxOsIcons: {
+      list: [],
+    },
     // Global, plain-text variables; ${name} tokens are substituted into macro command
     // steps at run time. Object-valued key → mutate the `list` leaf (ConfigProxy rule).
     mobaxVariables: {

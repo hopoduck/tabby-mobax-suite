@@ -37,13 +37,21 @@ export type Severity = 'normal' | 'warn' | 'danger';
 const MARKERS = ['@@HOST', '@@OS', '@@UP', '@@CPU', '@@MEM', '@@WHO', '@@DF'] as const;
 type Marker = (typeof MARKERS)[number];
 
+/**
+ * OS probe: os-release for the distro, plus a Synology hint (DSM's os-release is unreliable, so
+ * flag it by the presence of its config files). Its output is what `osIconSlug()` reads.
+ *
+ * Exported because `ssh/osProbe.ts` runs the same probe on its own, once per connection, to fill
+ * the Sessions list's per-profile OS icon regardless of whether the status bar is enabled.
+ */
+export const OS_PROBE_COMMAND =
+  'cat /etc/os-release 2>/dev/null; { [ -f /etc/synoinfo.conf ] || [ -f /etc.defaults/VERSION ]; } && echo "ID_SYNO=1"';
+
 /** Single shell command whose output parseStats() consumes. Linux/procfs only. */
 export function buildStatsCommand(): string {
   return [
     'echo "@@HOST"; hostname',
-    // OS probe: os-release for the distro, plus a Synology hint (DSM's os-release is
-    // unreliable, so flag it by the presence of its config files). osIconSlug() reads this.
-    'echo "@@OS"; cat /etc/os-release 2>/dev/null; { [ -f /etc/synoinfo.conf ] || [ -f /etc.defaults/VERSION ]; } && echo "ID_SYNO=1"',
+    `echo "@@OS"; ${OS_PROBE_COMMAND}`,
     'echo "@@UP"; cat /proc/uptime',
     'echo "@@CPU"; head -1 /proc/stat',
     'echo "@@MEM"; cat /proc/meminfo',

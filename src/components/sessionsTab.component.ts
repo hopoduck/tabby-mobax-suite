@@ -33,6 +33,9 @@ import {
   removeLoginAs,
   usersFor,
 } from '../logic/loginAsHistory';
+import { forgetOsIcon, OsIconEntry } from '../logic/osIconCache';
+import { OS_ICONS } from '../logic/osIcons';
+import { OsDetectService } from '../services/osDetect.service';
 import {
   hostProfileGroupModalAvailable,
   hostProfileModalAvailable,
@@ -101,6 +104,9 @@ interface ProfileNode {
   // Tabby's own ProfileIconComponent rendering.
   icon: string;
   color?: string;
+  // True when `icon` is the detected distro logo rather than the profile's own icon — it renders at
+  // full opacity, since a dimmed brand mark reads as broken rather than as "inactive".
+  osLogo?: boolean;
 }
 
 interface FolderNode {
@@ -294,6 +300,7 @@ interface FolderNode {
             <ng-template #svgIcon>
               <span
                 class="mobax-profile-icon mobax-profile-icon-svg"
+                [class.mobax-os-logo]="node.osLogo"
                 [class.has-color]="!!node.color"
                 [style.color]="node.color || null"
                 [innerHTML]="iconHtml(node.icon)"
@@ -509,7 +516,8 @@ interface FolderNode {
         color: inherit;
         opacity: 0.7;
       }
-      .mobax-profile-icon.has-color {
+      .mobax-profile-icon.has-color,
+      .mobax-profile-icon.mobax-os-logo {
         opacity: 1;
       }
       .mobax-profile-icon-fa {
@@ -720,6 +728,9 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
 
   // Cache trusted SafeHtml per raw-SVG icon string (only built for custom SVG icons).
   private iconHtmlCache = new Map<string, SafeHtml>();
+  // Cache the generated <svg> markup per distro slug, so every row on the same distro shares one
+  // string — which in turn makes them share a single iconHtmlCache entry.
+  private osLogoCache = new Map<string, string>();
 
   // Live (connected) pane count per profile id, recomputed from app.tabs whenever tabs or their
   // sessions change. Drives the connection dots on each row.
@@ -761,6 +772,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     private modals: NgbModal,
     private injector: Injector,
     private notifications: NotificationsService,
+    private osDetect: OsDetectService,
   ) {}
 
   // Tabby's ProfileIconComponent treats an icon starting with '<' as raw HTML/SVG; otherwise it's
@@ -780,7 +792,13 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
 
   // Resolve the effective icon/color the same way Tabby does for display: merge provider + group
   // defaults via the config proxy, fall back to the raw profile, then to the SSH default icon.
-  private resolveIconColor(p: PartialProfile<Profile>): { icon: string; color?: string } {
+  // A distro detected on a previous connection (OsDetectService) wins over all of them — the row
+  // color still tints the row background, so nothing the profile encodes is lost.
+  private resolveIconColor(p: PartialProfile<Profile>): {
+    icon: string;
+    color?: string;
+    osLogo?: boolean;
+  } {
     let icon: string | undefined;
     let color: string | undefined;
     try {
@@ -790,10 +808,31 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     } catch {
       // getConfigProxyForProfile can throw for malformed/cloned profiles — fall back to raw values.
     }
-    return {
+    const resolved = {
       icon: icon || p.icon || DEFAULT_PROFILE_ICON,
       color: normalizeRowColor(color) ?? normalizeRowColor(p.color) ?? undefined,
     };
+    const osLogo = this.osLogoSvg(p.id);
+    return osLogo ? { ...resolved, icon: osLogo, osLogo: true } : resolved;
+  }
+
+  // Raw <svg> markup for a profile's detected distro, or null when nothing has been detected. Goes
+  // out as an icon *string* (not SafeHtml) so it flows through the same isSvgIcon/iconHtml path as
+  // a user-supplied SVG icon — Tabby's convention is that an icon starting with '<' is raw markup.
+  // Sizing is left to the .mobax-profile-icon-svg rule that every SVG icon here already uses; only
+  // the brand color of a monochrome mark (its paths are fill="currentColor") is set inline.
+  private osLogoSvg(profileId: string | undefined): string | null {
+    const slug = this.osDetect.slugFor(profileId);
+    const ic = slug ? OS_ICONS[slug] : null;
+    if (!slug || !ic) {
+      return null;
+    }
+    let svg = this.osLogoCache.get(slug);
+    if (!svg) {
+      svg = `<svg viewBox="${ic.viewBox}"${ic.color ? ` style="color:${ic.color}"` : ''}>${ic.inner}</svg>`;
+      this.osLogoCache.set(slug, svg);
+    }
+    return svg;
   }
 
   async ngOnInit(): Promise<void> {
@@ -814,6 +853,9 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     )
       .pipe(takeUntil(this.destroyed$))
       .subscribe(() => this.refresh$.next());
+    // A freshly detected distro only changes the icon of an already-built row, so rebuild the nodes
+    // (resolveIconColor re-reads the cache) rather than recounting connections.
+    this.osDetect.changes.pipe(takeUntil(this.destroyed$)).subscribe(() => void this.reload());
     // Initial pass synchronously so dots render on first paint without waiting for an event.
     this.refreshConnections();
   }
@@ -1223,10 +1265,13 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
       return;
     }
     await this.profilesService.deleteProfile(node.profile);
-    // Drop this row's login-as history alongside the profile so no orphan entries accumulate in the
-    // config; the shared config.save() below persists both writes.
+    // Drop this row's login-as history and detected OS alongside the profile so no orphan entries
+    // accumulate in the config; the shared config.save() below persists all three writes.
     Object.assign(this.config.store.mobaxLoginAs, {
       history: forgetProfile(this.loginAsHistory, node.profile.id),
+    });
+    Object.assign(this.config.store.mobaxOsIcons, {
+      list: forgetOsIcon(this.config.store.mobaxOsIcons?.list as OsIconEntry[], node.profile.id),
     });
     this.config.save();
     await this.reload();
@@ -1779,7 +1824,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     }
     const ungrouped: ProfileNode[] = [];
     for (const p of profiles) {
-      const { icon, color } = this.resolveIconColor(p);
+      const { icon, color, osLogo } = this.resolveIconColor(p);
       const node: ProfileNode = {
         profile: p,
         name: p.name ?? '',
@@ -1787,6 +1832,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
         id: p.id ?? '',
         icon,
         color,
+        osLogo,
       };
       if (p.group) {
         const list = buckets.get(p.group) ?? [];
