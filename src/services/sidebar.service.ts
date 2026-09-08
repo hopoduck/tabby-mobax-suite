@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { ConfigService } from 'tabby-core';
 import { SidebarHostComponent } from '../components/sidebarHost.component';
-import { findLayoutHost } from '../dom/contentColumn';
+import { findContentColumn, findLayoutHost } from '../dom/contentColumn';
 import { anyRailItemEnabled, enabledInnerTabs } from '../logic/tabsConfig';
 
 const MIN_WIDTH = 180;
@@ -18,6 +18,10 @@ const DEFAULT_WIDTH = 280;
 // Marker class put on the <app-root> child that holds the tab area, so the layout CSS can
 // target it by identity instead of by a structural selector Tabby is free to change.
 const CONTENT_HOST_CLASS = 'mobax-content-host';
+
+// Marker class put on the deeper tab-body column, to neutralise the viewport-relative width
+// Tabby ≤1.0.234 gives it — see injectLayoutCSS.
+const CONTENT_COLUMN_CLASS = 'mobax-content-column';
 
 export type InnerTab = 'sessions' | 'sftp' | 'macros';
 
@@ -38,6 +42,7 @@ export class SidebarService {
   private wrapper: HTMLElement | null = null;
   private styleEl: HTMLStyleElement | null = null;
   private contentHost: HTMLElement | null = null;
+  private contentColumn: HTMLElement | null = null;
   private _mounted = false;
   // Per-tab "follow pinned" memory, keyed on the same SSH-leaf identity object the inner-tab
   // memory uses (sidebarTabContext.key). In-memory only and never persisted — the entry drops
@@ -188,12 +193,12 @@ export class SidebarService {
     // enabled (host renders content via *ngIf to match).
     this.applyEffectiveWidth();
 
-    this.markContentHost(appRoot);
+    this.markLayoutElements(appRoot);
     this.injectLayoutCSS();
   }
 
   private destroy(): void {
-    this.unmarkContentHost();
+    this.unmarkLayoutElements();
     this.removeLayoutCSS();
     if (this.ref) {
       this.appRef.detachView(this.ref.hostView);
@@ -223,6 +228,15 @@ export class SidebarService {
         max-width: 100% !important;
         min-width: 0 !important;
       }
+      /* Tabby ≤1.0.234 sizes the tab-body column with 'width: 100vw', so narrowing its
+         parent does not narrow it — the terminal keeps the full window width and the
+         sidebar overlaps its left edge (the status bar, pinned left/right inside the same
+         column, stretches with it). 1.0.235 changed that to 'width: 100%', where this rule
+         is a no-op: both resolve to the parent's width. Version-agnostic, so no branching. */
+      .${CONTENT_COLUMN_CLASS} {
+        width: auto !important;
+        min-width: 0 !important;
+      }
     `;
     document.head.appendChild(style);
     this.styleEl = style;
@@ -235,22 +249,33 @@ export class SidebarService {
     }
   }
 
-  // Flag the app-root child that holds the tab area so injectLayoutCSS can make it fill the
-  // width left over by the sidebar. Resolved at mount time rather than matched by a structural
-  // selector — see findLayoutHost for why.
-  private markContentHost(appRoot: Element): void {
-    const el = findLayoutHost(appRoot);
-    if (!el) {
+  // Flag the two elements injectLayoutCSS needs: the app-root child that holds the tab area
+  // (it has to fill the width left over by the sidebar) and the deeper tab-body column (its
+  // width has to follow that parent instead of the viewport). Both are resolved at mount time
+  // rather than matched by a structural selector — see findLayoutHost for why.
+  private markLayoutElements(appRoot: Element): void {
+    const host = findLayoutHost(appRoot);
+    if (host) {
+      host.classList.add(CONTENT_HOST_CLASS);
+      this.contentHost = host;
+    } else {
       console.error('[mobax-sidebar] content host not found');
-      return;
     }
-    el.classList.add(CONTENT_HOST_CLASS);
-    this.contentHost = el;
+
+    const column = findContentColumn(appRoot);
+    if (column) {
+      column.classList.add(CONTENT_COLUMN_CLASS);
+      this.contentColumn = column;
+    } else {
+      console.error('[mobax-sidebar] content column not found');
+    }
   }
 
-  private unmarkContentHost(): void {
+  private unmarkLayoutElements(): void {
     this.contentHost?.classList.remove(CONTENT_HOST_CLASS);
     this.contentHost = null;
+    this.contentColumn?.classList.remove(CONTENT_COLUMN_CLASS);
+    this.contentColumn = null;
   }
 
   private persist(patch: Partial<MobaxSidebarStore>): void {
