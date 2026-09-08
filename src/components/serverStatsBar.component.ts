@@ -243,7 +243,23 @@ const EMPTY_UNAVAILABLE: ServerStats = {
   ],
 })
 export class ServerStatsBarComponent implements OnInit, OnDestroy {
-  hasSSH = false;
+  private _hasSSH = false;
+
+  // The bar only exists for a live SSH session. Besides *ngIf-ing the content out, mirror the
+  // state onto the host element as a class: StatusBarService's injected CSS keys both the 28px
+  // bottom strip and the sibling tab-panes' `height: calc(100% - 28px)` off it, so a non-SSH tab
+  // (settings, local shell, welcome screen) gets its full height back instead of an empty gap.
+  // Toggled imperatively rather than via @HostBinding because host bindings live in the parent
+  // view, which this root-attached component's own detectChanges() does not refresh.
+  get hasSSH(): boolean {
+    return this._hasSSH;
+  }
+
+  set hasSSH(value: boolean) {
+    this._hasSSH = value;
+    this.hostRef?.nativeElement?.classList.toggle('mobax-ssb-on', value);
+  }
+
   stats: ServerStats | null = null;
   cpuHistory: number[] = [];
   fadeLeft = false;
@@ -283,6 +299,7 @@ export class ServerStatsBarComponent implements OnInit, OnDestroy {
     private config: ConfigService,
     private cdr: ChangeDetectorRef,
     private sanitizer: DomSanitizer,
+    private hostRef: ElementRef<HTMLElement>,
   ) {}
 
   ngOnInit(): void {

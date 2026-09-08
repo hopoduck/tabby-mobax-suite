@@ -118,11 +118,16 @@ export class StatusBarService {
     // so flex can't push our bar below them. Instead, shrink the panes' height by the bar's
     // 24px and absolutely-pin the bar to the bottom of the same column. The rules cover any
     // tab-body Tabby adds later (new tabs / splits).
+    //
+    // Both the strip and the pane shrink are gated on `server-stats-bar.mobax-ssb-on` (set by the
+    // component while it is bound to a live SSH session): on a settings / local-shell / welcome
+    // tab the bar renders nothing, so reserving 28px there just left an empty gap under the
+    // terminal. `:has()` reads our own marker classes only — never Tabby's structure.
     style.textContent = `
       .mobax-statusbar-host {
         position: relative !important;
       }
-      .mobax-statusbar-host > *:not(server-stats-bar) {
+      .mobax-statusbar-host:has(> server-stats-bar.mobax-ssb-on) > *:not(server-stats-bar) {
         height: calc(100% - 28px) !important;
       }
       .mobax-statusbar-host > server-stats-bar {
@@ -132,6 +137,9 @@ export class StatusBarService {
         bottom: 0 !important;
         height: 28px !important;
         z-index: 10 !important;
+      }
+      .mobax-statusbar-host > server-stats-bar:not(.mobax-ssb-on) {
+        display: none !important;
       }
     `;
     document.head.appendChild(style);
