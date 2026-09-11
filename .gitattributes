@@ -1,0 +1,3 @@
+# cmd.exe는 LF만 있는 배치 파일에서 레이블 점프가 어긋나므로 항상 CRLF로 받는다.
+*.bat text eol=crlf
+*.cmd text eol=crlf
