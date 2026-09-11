@@ -530,6 +530,15 @@ export class SidebarHostComponent implements OnInit, OnDestroy {
     // Recompute whether the button is even rendered (plugin + server tmux gate).
     this.updateTmuxButtonVisibility(leaf);
     if (!leaf) {
+      if (!activeTab) {
+        // No active tab at all — AppService.removeTab() calls selectTab(undefined) once the last
+        // tab is closed, so activeTabChange$ delivers null. Fall back to the no-tab default
+        // (Sessions) instead of leaving the previous tab's pane (usually SFTP) up with a dead
+        // binding. sidebarTabContext(null) yields { key: null, isSSH: false }, so targetInnerTab
+        // reads no memory and still honours the rail toggles.
+        this.showInnerTab(this.targetInnerTab(sidebarTabContext(null)));
+        return;
+      }
       // Split isn't laid out yet; focusChanged$ will deliver the leaf shortly.
       return;
     }

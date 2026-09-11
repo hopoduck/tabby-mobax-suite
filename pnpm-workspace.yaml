@@ -1,0 +1,10 @@
+# pnpm 10+ reads these settings here, not from .npmrc (where they are silently ignored).
+# Keep in sync with .npmrc, which older pnpm versions still honour.
+nodeLinker: hoisted
+strictPeerDependencies: false
+
+# Install scripts we deliberately do not run. Answering them here keeps `pnpm install`
+# from aborting with ERR_PNPM_IGNORED_BUILDS on pnpm 10+.
+allowBuilds:
+  esbuild: false
+  tabby-ssh: false
