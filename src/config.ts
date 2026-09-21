@@ -42,6 +42,21 @@ export class SidebarConfigProvider extends ConfigProvider {
     mobaxVariables: {
       list: [],
     },
+    // Terminal log highlighter (terminal/highlightSession.ts). `presets` keys are PresetKey in
+    // logic/logHighlight.ts — a missing key reads as on. Colors come from each tab's own theme.
+    mobaxHighlight: {
+      enabled: true,
+      presets: {
+        level: true,
+        timestamp: true,
+        logger: true,
+        sql: true,
+        dump: true,
+        exception: true,
+        network: true,
+        duration: true,
+      },
+    },
     // Single global hotkey to open the macro palette. Deep-merged into Tabby's
     // own hotkeys defaults by the config system.
     hotkeys: {

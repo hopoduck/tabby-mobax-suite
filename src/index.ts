@@ -25,6 +25,8 @@ import { MacroPaletteComponent } from './components/macroPalette.component';
 import { MacroPaletteService } from './services/macroPalette.service';
 import { MacroHotkeyProvider } from './macroHotkeyProvider';
 import { SettingsTabProvider } from 'tabby-settings';
+import { TerminalDecorator } from 'tabby-terminal';
+import { LogHighlightDecorator } from './terminal/logHighlightDecorator';
 import { installVaultAutoUnlock, setNotifier } from './services/vaultAutoUnlock';
 import { injectThemeTokens } from './themeTokens';
 import { MobaxSettingsTabProvider } from './mobaxSettingsTabProvider';
@@ -86,6 +88,7 @@ export class SidebarBootstrap {
     { provide: ConfigProvider, useClass: SidebarConfigProvider, multi: true },
     { provide: HotkeyProvider, useClass: MacroHotkeyProvider, multi: true },
     { provide: SettingsTabProvider, useClass: MobaxSettingsTabProvider, multi: true },
+    { provide: TerminalDecorator, useClass: LogHighlightDecorator, multi: true },
     SidebarService,
     StatusBarService,
     MacroPaletteService,

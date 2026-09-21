@@ -45,6 +45,16 @@ Shows the connected server's **CPU, memory, disk, uptime and logged-in users** l
 
 Switches the active SSH tab into tmux control mode. Only appears when the `tabby-tmux` plugin is installed.
 
+### Log highlight
+
+Colors log output in every terminal tab **with your terminal theme's colors** — also inside vim and less — and never recolors text a program already colored.
+
+- Log levels (ERROR red, WARN yellow, DEBUG dimmed), with the JBoss `[stdout]` prefix dimmed
+- Leading timestamps and logger packages dimmed, class names highlighted
+- MyBatis `==>`/`<==` markers plus SQL keywords, strings and comments
+- `key=null` and empty values in object dumps faded, so filled fields stand out
+- Exception names, `Caused by:`, stack frames, URLs, request paths, IPs, and durations like `18ms` (red from one second)
+
 ## Install
 
 Once the plugin is listed in Tabby's plugin manager you can install it from Settings → Plugins. Until then, copy the folder in by hand.
@@ -86,6 +96,7 @@ Settings → **MobaX Suite**:
 - Status bar on/off and how often it refreshes
 - Which editor the SFTP list opens files with (Notepad / Notepad++ / VS Code presets, or your own path)
 - Vault auto-unlock
+- Terminal log highlight on/off, per highlight category
 - The installed plugin version is shown at the top
 
 ## Good to know

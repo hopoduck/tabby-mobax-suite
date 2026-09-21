@@ -3,9 +3,23 @@ import { Component } from '@angular/core';
 import { ConfigService } from 'tabby-core';
 import { getRemoteDialog } from '../electronDialog';
 import { matchPreset, resolvePresets, PresetId } from '../logic/editorPresets';
+import type { PresetKey } from '../logic/logHighlight';
 import { PLUGIN_VERSION } from '../version';
 
 type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
+
+// Settings rows for the log-highlight presets, in PRESET_KEYS order. Examples are rendered via
+// interpolation, so brackets and arrows in them are safe in the JIT template.
+const HIGHLIGHT_PRESETS: { key: PresetKey; label: string; example: string }[] = [
+  { key: 'level', label: '로그 레벨', example: 'ERROR · WARN · DEBUG, JBoss [stdout] 머리말 흐리게' },
+  { key: 'timestamp', label: '타임스탬프', example: '줄 앞 시간 흐리게' },
+  { key: 'logger', label: '로거 이름', example: '패키지 흐리게, 클래스명 강조' },
+  { key: 'sql', label: 'SQL (MyBatis)', example: '==> / <== 표시, 키워드·문자열·주석' },
+  { key: 'dump', label: '객체 덤프', example: 'key=null, 빈 값 흐리게' },
+  { key: 'exception', label: '예외', example: '예외 이름, Caused by:, 스택 프레임' },
+  { key: 'network', label: '요청·네트워크', example: 'URL, 요청 경로, IP:포트' },
+  { key: 'duration', label: '소요 시간', example: '18ms 초록, 1초 이상 빨강' },
+];
 
 @Component({
   selector: 'mobax-settings-tab',
@@ -98,6 +112,29 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
         파일 등 바이너리 확장자는 OS 기본 프로그램으로 열립니다.
       </p>
 
+      <h3 class="section">로그 하이라이트</h3>
+      <div class="form-row">
+        <toggle [ngModel]="highlightEnabled" (ngModelChange)="setHighlightEnabled($event)"></toggle>
+        터미널 로그 하이라이트
+      </div>
+      <p class="hint">
+        모든 터미널 탭의 로그를 테마 색으로 칠합니다. vim·less 화면에도 적용되며, 프로그램이 이미
+        칠한 글자는 건드리지 않습니다.
+      </p>
+      <div
+        class="form-row"
+        *ngFor="let p of highlightPresets"
+        [class.disabled]="!highlightEnabled"
+      >
+        <toggle
+          [ngModel]="highlightPreset(p.key)"
+          (ngModelChange)="setHighlightPreset(p.key, $event)"
+          [disabled]="!highlightEnabled"
+        ></toggle>
+        <span>{{ p.label }}</span>
+        <span class="preset-example">{{ p.example }}</span>
+      </div>
+
       <h3 class="section">자동 잠금 해제</h3>
       <auto-unlock-settings-tab></auto-unlock-settings-tab>
     </div>
@@ -167,6 +204,11 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
       }
       .preset-select {
         flex: 1;
+      }
+      .preset-example {
+        font-family: monospace;
+        font-size: 12px;
+        opacity: 0.6;
       }
       .text-warning {
         color: var(--mobax-warning);
@@ -283,5 +325,26 @@ export class MobaxSettingsTabComponent {
     if (!res.canceled && res.filePaths?.length) {
       this.setEditorPath(res.filePaths[0]);
     }
+  }
+
+  readonly highlightPresets = HIGHLIGHT_PRESETS;
+
+  get highlightEnabled(): boolean {
+    return this.config.store.mobaxHighlight?.enabled !== false;
+  }
+
+  setHighlightEnabled(val: boolean): void {
+    Object.assign(this.config.store.mobaxHighlight, { enabled: val });
+    this.config.save();
+  }
+
+  highlightPreset(key: PresetKey): boolean {
+    return this.config.store.mobaxHighlight?.presets?.[key] !== false;
+  }
+
+  setHighlightPreset(key: PresetKey, val: boolean): void {
+    // presets is a nested object on the ConfigProxy; its boolean leaves are writable in place.
+    Object.assign(this.config.store.mobaxHighlight.presets, { [key]: val });
+    this.config.save();
   }
 }
