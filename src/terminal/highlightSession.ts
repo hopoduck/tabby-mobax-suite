@@ -17,6 +17,7 @@ import {
   HighlightRule,
 } from '../logic/logHighlight';
 import { joinRows, logicalRange, spansToRuns, CellInfo, RowCells, RowRun } from '../logic/cellText';
+import { purgeStrandedDecorations } from './xtermTypes';
 import type { XBuffer, XCell, XDisposable, XMarker, XTerminal } from './xtermTypes';
 
 /** A logical line longer than this many rows is only scanned near the viewport. */
@@ -31,7 +32,7 @@ const MAX_DECORATIONS = 5000;
 interface RowEntry {
   marker: XMarker;
   key: string;
-  decorations: number;
+  decorations: XDisposable[];
 }
 
 function isStyled(c: XCell): boolean {
@@ -51,6 +52,8 @@ export class HighlightSession {
   private themeKey = '';
   private bufferType: string | null = null;
   private decorationCount = 0;
+  /** Set when a drop may have stranded decorations in xterm's list; cleared by a purge. */
+  private dirtyDecorationList = false;
   private cell: XCell | null = null;
 
   constructor(
@@ -197,6 +200,7 @@ export class HighlightSession {
       }
       y = end + 1;
     }
+    this.purgeIfDirty();
     if (deferred) {
       this.schedule();
     }
@@ -265,7 +269,7 @@ export class HighlightSession {
     if (!marker) {
       return;
     }
-    let decorations = 0;
+    const decorations: XDisposable[] = [];
     for (const run of runs) {
       if (run.row !== row) {
         continue;
@@ -280,25 +284,45 @@ export class HighlightSession {
         foregroundColor: this.palette[run.role],
       });
       if (decoration) {
-        decorations++;
+        decorations.push(decoration);
         this.decorationCount++;
       }
     }
     this.entries.set(marker, { marker, key, decorations });
   }
 
-  /** Disposing the marker disposes every decoration hung off it. */
+  /**
+   * Decorations first, marker last. xterm keeps decorations in a list sorted by `marker.line`, and
+   * `Marker.dispose` sets `line = -1` *before* the decorations hung off it remove themselves — so
+   * their key lookup misses and they stay in the list, out of order. A few of those break the
+   * list's binary search and whole rows stop being colored.
+   */
   private drop(entry: RowEntry): void {
     this.entries.delete(entry.marker);
-    this.decorationCount -= entry.decorations;
+    this.decorationCount -= entry.decorations.length;
+    this.dirtyDecorationList = true;
+    if (entry.marker.isDisposed) {
+      return; // xterm deleted the line itself (CSI L/M, trim): its decorations went via the marker
+    }
+    for (const decoration of entry.decorations) {
+      decoration.dispose();
+    }
     entry.marker.dispose();
   }
 
   private dropAll(): void {
     for (const entry of this.entries.values()) {
-      entry.marker.dispose();
+      this.drop(entry);
     }
-    this.entries.clear();
     this.decorationCount = 0;
+    this.purgeIfDirty();
+  }
+
+  /** Net for the lines xterm deletes on its own, which `drop()` cannot order. */
+  private purgeIfDirty(): void {
+    if (this.dirtyDecorationList) {
+      this.dirtyDecorationList = false;
+      purgeStrandedDecorations(this.xterm);
+    }
   }
 }
