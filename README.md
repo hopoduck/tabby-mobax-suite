@@ -49,7 +49,8 @@ Switches the active SSH tab into tmux control mode. Only appears when the `tabby
 
 Colors log output in every terminal tab **with your terminal theme's colors** — also inside vim and less — and never recolors text a program already colored.
 
-- Log levels (ERROR red, WARN yellow, DEBUG dimmed), with the JBoss `[stdout]` prefix dimmed
+- Log levels (ERROR red, WARN yellow, DEBUG dimmed), with the JBoss `[stdout]` prefix dimmed. An ERROR or WARN line also gets a faint red / yellow background across its full width — decided by the line's first level word, so `INFO ... ERROR=0` stays plain
+- A long line that less or vim folds onto several rows is still read as one line, so SQL and the line background carry across every row
 - Leading timestamps and logger packages dimmed, class names highlighted
 - MyBatis `==>`/`<==` markers plus SQL keywords, strings and comments
 - `key=null` and empty values in object dumps faded, so filled fields stand out

@@ -5,7 +5,7 @@
 // so nesting is predictable: an IP inside a URL keeps the URL color, a SQL keyword inside a string
 // literal keeps the string color.
 
-import type { HighlightRole } from './highlightColors';
+import type { HighlightRole, LineTint } from './highlightColors';
 
 export type PresetKey =
   | 'level'
@@ -59,6 +59,11 @@ const TIMESTAMP = [
   String.raw`(?:${MONTHS}) {1,2}\d{1,2} \d{2}:\d{2}:\d{2}`,
   String.raw`\d{2}:\d{2}:\d{2}[.,]\d{3}`,
 ].join('|');
+
+// A line-start timestamp with its separator, and the JBoss/WildFly stdout wrapper that may follow
+// it (`INFO  [stdout] (default task-1)`).
+const LINE_HEAD = String.raw`^\s*\[?(?:${TIMESTAMP})\]?\s+`;
+const JBOSS_WRAPPER = String.raw`[A-Z]+\s+\[(?:stdout|stderr)\]\s+\([^)]*\)`;
 
 const SQL_KEYWORDS = [
   'SELECT',
@@ -147,10 +152,7 @@ export const RULES: readonly HighlightRule[] = [
   // or ERROR (stderr), so it recedes and the inner level is the one that reads.
   {
     preset: 'level',
-    pattern: new RegExp(
-      String.raw`(?<=^\s*\[?(?:${TIMESTAMP})\]?\s+)[A-Z]+\s+\[(?:stdout|stderr)\]\s+\([^)]*\)`,
-      'g',
-    ),
+    pattern: new RegExp(String.raw`(?<=${LINE_HEAD})${JBOSS_WRAPPER}`, 'g'),
     role: 'dim',
   },
   { preset: 'level', pattern: /\b(?:FATAL|SEVERE|CRITICAL|ERROR)\b/g, role: 'error' },
@@ -225,6 +227,32 @@ export function normalizePresetFlags(raw: unknown): PresetFlags {
 /** The rules of the enabled presets, still in priority order. */
 export function rulesFor(flags: PresetFlags): HighlightRule[] {
   return RULES.filter((rule) => flags[rule.preset]);
+}
+
+const WRAPPER_AT_START = new RegExp(LINE_HEAD + JBOSS_WRAPPER);
+const FIRST_LEVEL = /\b(?:FATAL|SEVERE|CRITICAL|ERROR|WARN|WARNING|INFO|DEBUG|TRACE)\b/;
+const ERROR_LEVELS = new Set(['FATAL', 'SEVERE', 'CRITICAL', 'ERROR']);
+const WARN_LEVELS = new Set(['WARN', 'WARNING']);
+
+/**
+ * Background tint for a whole logical line, from its level. Only the first level word counts, so
+ * `INFO ... ERROR=0` stays plain; the JBoss wrapper is skipped because it is always INFO or ERROR
+ * by stream, not by level.
+ */
+export function lineTint(text: string): LineTint | null {
+  const wrapper = WRAPPER_AT_START.exec(text);
+  const level = FIRST_LEVEL.exec(wrapper ? text.slice(wrapper[0].length) : text)?.[0];
+  if (ERROR_LEVELS.has(level)) {
+    return 'error';
+  }
+  return WARN_LEVELS.has(level) ? 'warn' : null;
+}
+
+const LOG_LINE_START = new RegExp(String.raw`^\s*\[?(?:${TIMESTAMP})`);
+
+/** Whether a row opens with a log timestamp — the start of a new log line, never a fold of one. */
+export function startsLogLine(text: string): boolean {
+  return LOG_LINE_START.test(text);
 }
 
 function isFree(claimed: Uint8Array, start: number, end: number): boolean {

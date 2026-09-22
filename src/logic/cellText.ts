@@ -1,10 +1,11 @@
 // Maps between terminal cells and the joined text of one logical line for the log highlighter
-// (see terminal/highlightSession.ts). Pure — the session reads xterm cells into CellInfo — so the
-// wrap and wide-char handling is unit-tested. Positions come from the cells xterm actually laid
+// (see terminal/highlightSession.ts), and decides which rows form one. Pure — the session reads
+// xterm cells into CellInfo — so the wrap, fold and wide-char handling is unit-tested. Positions come from the cells xterm actually laid
 // out, never from width arithmetic, so CJK, emoji, and a wide char pushed to the next row by a
 // full row all map exactly.
 
 import type { HighlightRole } from './highlightColors';
+import { startsLogLine } from './logHighlight';
 import type { HighlightSpan } from './logHighlight';
 
 export interface CellInfo {
@@ -14,6 +15,8 @@ export interface CellInfo {
   width: number;
   /** Colored or inverted by the application — never painted over. */
   styled: boolean;
+  /** Background set or inverted by the application (bars, menus) — the line tint skips it. */
+  bgStyled: boolean;
 }
 
 export interface RowCells {
@@ -31,10 +34,13 @@ export interface LogicalLine {
   styled: boolean[];
 }
 
-export interface RowRun {
+export interface CellRun {
   row: number;
   col: number;
   width: number;
+}
+
+export interface RowRun extends CellRun {
   role: HighlightRole;
 }
 
@@ -100,12 +106,72 @@ export function spansToRuns(line: LogicalLine, spans: readonly HighlightSpan[]):
 }
 
 /**
- * Rows [start, end] of the logical line containing row `y`, where `isWrapped(row)` means the row
+ * Background runs for a tinted logical line: every row edge to edge (a band, not just the text),
+ * split around cells the app gave a background of its own.
+ */
+export function tintRuns(rows: readonly RowCells[]): CellRun[] {
+  const runs: CellRun[] = [];
+  for (const r of rows) {
+    let cur: CellRun | null = null;
+    for (let col = 0; col < r.cells.length; col++) {
+      if (r.cells[col].bgStyled) {
+        cur = null;
+      } else if (cur) {
+        cur.width++;
+      } else {
+        cur = { row: r.row, col, width: 1 };
+        runs.push(cur);
+      }
+    }
+  }
+  return runs;
+}
+
+/** The seam between a row and the row below it. */
+export interface RowSeam {
+  /** xterm flagged the lower row as wrapped: it folded the line itself. */
+  wrapped: boolean;
+  /** The lower row is the alternate screen's bottom row — a pager prompt or an editor cmdline. */
+  statusRow: boolean;
+  /** The upper row's last two cells, and the lower row's first. */
+  beforeLast: CellInfo | undefined;
+  last: CellInfo | undefined;
+  first: CellInfo | undefined;
+  /** The lower row's text — read only once the cells say it may continue. */
+  text: () => string;
+}
+
+function written(cell: CellInfo | undefined): boolean {
+  return !!cell && (cell.chars !== '' || cell.width === 0);
+}
+
+/**
+ * Whether the lower row continues the upper one. xterm only flags wraps it made itself; a pager or
+ * editor that folds a long line on its own (less, vim) ends every row with a newline, so the flag
+ * stays off. Such a fold still fills the row to its last column — or to the one before it when the
+ * next char was a wide one that did not fit — and goes on at column 0 of the next row. Not a fold:
+ * an app background at the seam (status bars, menus), or a next row that opens with a log timestamp
+ * (`less -S` / `nowrap` rows are full too, and each of those starts a new log line).
+ */
+export function continuesRow(seam: RowSeam): boolean {
+  if (seam.wrapped) {
+    return true;
+  }
+  const { beforeLast, last, first } = seam;
+  if (seam.statusRow || !last || !first || first.chars === '' || last.bgStyled || first.bgStyled) {
+    return false;
+  }
+  const full = written(last) || (written(beforeLast) && first.width === 2);
+  return full && !startsLogLine(seam.text());
+}
+
+/**
+ * Rows [start, end] of the logical line containing row `y`, where `continues(row)` means the row
  * continues the one above. Walks at most `maxRows` each way; a line longer than that is clipped
  * to the viewport [top, bottom) ± `margin` so one giant line cannot stall a frame.
  */
 export function logicalRange(
-  isWrapped: (row: number) => boolean,
+  continues: (row: number) => boolean,
   length: number,
   y: number,
   top: number,
@@ -114,11 +180,11 @@ export function logicalRange(
   margin: number,
 ): { start: number; end: number } {
   let start = y;
-  while (start > 0 && isWrapped(start) && y - start < maxRows) {
+  while (start > 0 && continues(start) && y - start < maxRows) {
     start--;
   }
   let end = y;
-  while (end + 1 < length && isWrapped(end + 1) && end - y < maxRows) {
+  while (end + 1 < length && continues(end + 1) && end - y < maxRows) {
     end++;
   }
   if (end - start >= maxRows) {

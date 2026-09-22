@@ -43,6 +43,7 @@ export interface XDecorationOptions {
   x?: number;
   width?: number;
   foregroundColor?: string;
+  backgroundColor?: string;
 }
 
 export interface XTerminal {

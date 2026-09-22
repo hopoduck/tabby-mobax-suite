@@ -11,7 +11,11 @@ type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
 // Settings rows for the log-highlight presets, in PRESET_KEYS order. Examples are rendered via
 // interpolation, so brackets and arrows in them are safe in the JIT template.
 const HIGHLIGHT_PRESETS: { key: PresetKey; label: string; example: string }[] = [
-  { key: 'level', label: '로그 레벨', example: 'ERROR · WARN · DEBUG, JBoss [stdout] 머리말 흐리게' },
+  {
+    key: 'level',
+    label: '로그 레벨',
+    example: 'ERROR · WARN 줄 배경, DEBUG · JBoss [stdout] 머리말 흐리게',
+  },
   { key: 'timestamp', label: '타임스탬프', example: '줄 앞 시간 흐리게' },
   { key: 'logger', label: '로거 이름', example: '패키지 흐리게, 클래스명 강조' },
   { key: 'sql', label: 'SQL (MyBatis)', example: '==> / <== 표시, 키워드·문자열·주석' },

@@ -1,5 +1,5 @@
-// Role → #RRGGBB palette for the terminal log highlighter (see terminal/highlightSession.ts),
-// derived from the tab's xterm theme. Pure — no Tabby/xterm imports — so parsing and mixing are
+// Role → #RRGGBB palette (plus the line-tint backgrounds) for the terminal log highlighter (see
+// terminal/highlightSession.ts), derived from the tab's xterm theme. Pure — no Tabby/xterm imports — so parsing and mixing are
 // unit-tested. Rules (logHighlight.ts) name roles, never colors: this file is the only place a
 // role becomes a color, so a future fixed-hex override lands here without touching the rules or
 // the update pipeline.
@@ -16,6 +16,11 @@ export type HighlightRole =
   | 'faint';
 
 export type HighlightPalette = Record<HighlightRole, string>;
+
+/** Background tint of a whole log line, picked from its level (logHighlight.ts `lineTint`). */
+export type LineTint = 'error' | 'warn';
+
+export type LineTints = Record<LineTint, string>;
 
 /** The subset of xterm's ITheme the palette reads. Values are CSS color strings. */
 export interface ThemeColors {
@@ -39,6 +44,8 @@ export interface Rgba {
 /** How far `dim` / `faint` move the foreground toward the background (0 = fg, 1 = bg). */
 export const DIM_MIX = 0.45;
 export const FAINT_MIX = 0.7;
+/** How far a line tint moves the background toward the level color — faint, so text stays legible. */
+export const TINT_MIX = 0.2;
 
 // Used when a theme entry is missing or unparsable (One Dark-ish, readable on dark backgrounds).
 const FALLBACK = {
@@ -119,12 +126,17 @@ function colorOr(value: string | undefined, fallback: string): Rgba {
   return parseColor(value) ?? parseColor(fallback);
 }
 
+/** The theme background, or an assumed one when it is not opaque (see DARK_BG / LIGHT_BG). */
+function backgroundOf(t: ThemeColors, fg: Rgba): Rgba {
+  const themeBg = parseColor(t.background);
+  return themeBg && themeBg.a >= 1 ? themeBg : parseColor(isLight(fg) ? DARK_BG : LIGHT_BG);
+}
+
 /** Build the role palette from a tab's xterm theme (`xterm.options.theme`). */
 export function buildPalette(theme: ThemeColors | undefined): HighlightPalette {
   const t: ThemeColors = theme ?? {};
   const fg = colorOr(t.foreground, FALLBACK.foreground);
-  const themeBg = parseColor(t.background);
-  const bg = themeBg && themeBg.a >= 1 ? themeBg : parseColor(isLight(fg) ? DARK_BG : LIGHT_BG);
+  const bg = backgroundOf(t, fg);
   return {
     error: toHex(colorOr(t.red, FALLBACK.red)),
     warn: toHex(colorOr(t.yellow, FALLBACK.yellow)),
@@ -135,6 +147,20 @@ export function buildPalette(theme: ThemeColors | undefined): HighlightPalette {
     special: toHex(colorOr(t.magenta, FALLBACK.magenta)),
     dim: mixColors(fg, bg, DIM_MIX),
     faint: mixColors(fg, bg, FAINT_MIX),
+  };
+}
+
+/**
+ * Line-tint backgrounds from the same theme: the background moved a little toward red / yellow.
+ * Opaque like every decoration color, so on a transparent window the tinted rows cover what is
+ * behind them.
+ */
+export function buildLineTints(theme: ThemeColors | undefined): LineTints {
+  const t: ThemeColors = theme ?? {};
+  const bg = backgroundOf(t, colorOr(t.foreground, FALLBACK.foreground));
+  return {
+    error: mixColors(bg, colorOr(t.red, FALLBACK.red), TINT_MIX),
+    warn: mixColors(bg, colorOr(t.yellow, FALLBACK.yellow), TINT_MIX),
   };
 }
 

@@ -1,7 +1,7 @@
 // Paints log highlights onto one terminal tab's xterm with decorations — the byte stream is never
 // touched. Recomputes only the visible viewport, once per animation frame: each visible row gets
-// one marker, the row's colored runs hang off it as decorations, and a row is rebuilt only when
-// its logical line's content key changes. Registering/removing a decoration makes xterm do a full
+// one marker, the row's colored runs (and an ERROR/WARN line's background band) hang off it as
+// decorations, and a row is rebuilt only when its logical line's content key changes. Registering/removing a decoration makes xterm do a full
 // refresh (→ onRender → another job); that job then finds nothing changed and stops — so every
 // update must stay diff-only. Tabby/xterm-dependent → manual QA; the decisions live in
 // logic/{logHighlight,cellText,highlightColors}.ts.
@@ -9,16 +9,43 @@
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import type { ConfigService } from 'tabby-core';
-import { buildPalette, paletteKey, HighlightPalette, ThemeColors } from '../logic/highlightColors';
+import {
+  buildLineTints,
+  buildPalette,
+  paletteKey,
+  HighlightPalette,
+  LineTint,
+  LineTints,
+  ThemeColors,
+} from '../logic/highlightColors';
 import {
   highlightLine,
+  lineTint,
   normalizePresetFlags,
   rulesFor,
   HighlightRule,
 } from '../logic/logHighlight';
-import { joinRows, logicalRange, spansToRuns, CellInfo, RowCells, RowRun } from '../logic/cellText';
+import {
+  continuesRow,
+  joinRows,
+  logicalRange,
+  spansToRuns,
+  tintRuns,
+  CellInfo,
+  CellRun,
+  RowCells,
+  RowRun,
+} from '../logic/cellText';
 import { purgeStrandedDecorations } from './xtermTypes';
-import type { XBuffer, XCell, XDisposable, XMarker, XTerminal } from './xtermTypes';
+import type {
+  XBuffer,
+  XBufferLine,
+  XCell,
+  XDecorationOptions,
+  XDisposable,
+  XMarker,
+  XTerminal,
+} from './xtermTypes';
 
 /** A logical line longer than this many rows is only scanned near the viewport. */
 const MAX_LINE_ROWS = 200;
@@ -35,8 +62,25 @@ interface RowEntry {
   decorations: XDisposable[];
 }
 
+/** What one logical line paints: glyph colors, and a background band when its level asks. */
+interface LinePaint {
+  runs: RowRun[];
+  tint: LineTint | null;
+  tinted: CellRun[];
+}
+
 function isStyled(c: XCell): boolean {
   return !c.isFgDefault() || !c.isBgDefault() || c.isInverse() !== 0;
+}
+
+function cellInfo(c: XCell): CellInfo {
+  const bgStyled = !c.isBgDefault() || c.isInverse() !== 0;
+  return {
+    chars: c.getChars(),
+    width: c.getWidth(),
+    styled: bgStyled || !c.isFgDefault(),
+    bgStyled,
+  };
 }
 
 export class HighlightSession {
@@ -48,7 +92,10 @@ export class HighlightSession {
   private broken = false;
   private rules: HighlightRule[] = [];
   private configKey = '';
+  /** The level preset also tints ERROR/WARN lines. */
+  private tintLines = true;
   private palette: HighlightPalette | null = null;
+  private tints: LineTints | null = null;
   private themeKey = '';
   private bufferType: string | null = null;
   private decorationCount = 0;
@@ -104,6 +151,7 @@ export class HighlightSession {
     this.configKey = key;
     this.enabled = enabled;
     this.rules = rulesFor(flags);
+    this.tintLines = flags.level;
     return true;
   }
 
@@ -141,6 +189,7 @@ export class HighlightSession {
     if (this.palette === null || themeKey !== this.themeKey) {
       this.themeKey = themeKey;
       this.palette = buildPalette(theme);
+      this.tints = buildLineTints(theme);
       this.dropAll();
     }
     const buf = this.xterm.buffer.active;
@@ -164,13 +213,13 @@ export class HighlightSession {
       }
     }
 
-    const isWrapped = (row: number): boolean => buf.getLine(row)?.isWrapped === true;
+    const continues = (row: number): boolean => this.continues(buf, row);
     let budget = MAX_ROWS_PER_FRAME;
     let deferred = false;
     let y = top;
     while (y < bottom && !deferred) {
       const { start, end } = logicalRange(
-        isWrapped,
+        continues,
         buf.length,
         y,
         top,
@@ -179,7 +228,7 @@ export class HighlightSession {
         LINE_WINDOW_MARGIN,
       );
       const key = this.lineKey(buf, start, end);
-      let runs: RowRun[] | null = null;
+      let paint: LinePaint | null = null;
       for (let row = Math.max(start, top); row <= Math.min(end, bottom - 1); row++) {
         const existing = byRow.get(row);
         if (existing && existing.key === key) {
@@ -193,10 +242,10 @@ export class HighlightSession {
         if (existing) {
           this.drop(existing);
         }
-        if (runs === null) {
-          runs = this.computeRuns(buf, start, end);
+        if (paint === null) {
+          paint = this.computePaint(buf, start, end);
         }
-        this.paintRow(buf, row, key, runs);
+        this.paintRow(buf, row, key, paint);
       }
       y = end + 1;
     }
@@ -228,13 +277,40 @@ export class HighlightSession {
     return parts.join('\u0002');
   }
 
-  private computeRuns(buf: XBuffer, start: number, end: number): RowRun[] {
+  /** Whether `row` continues the row above it: xterm's own wrap, or a fold a pager drew. */
+  private continues(buf: XBuffer, row: number): boolean {
+    const line = buf.getLine(row);
+    const above = buf.getLine(row - 1);
+    if (!line || !above) {
+      return false;
+    }
+    return continuesRow({
+      wrapped: line.isWrapped,
+      statusRow: buf.type === 'alternate' && row === buf.length - 1,
+      beforeLast: this.cellAt(buf, above, above.length - 2),
+      last: this.cellAt(buf, above, above.length - 1),
+      first: this.cellAt(buf, line, 0),
+      text: () => line.translateToString(true),
+    });
+  }
+
+  private cellAt(buf: XBuffer, line: XBufferLine, x: number): CellInfo | undefined {
+    const c = x < 0 ? undefined : line.getCell(x, this.reusableCell(buf));
+    return c ? cellInfo(c) : undefined;
+  }
+
+  private computePaint(buf: XBuffer, start: number, end: number): LinePaint {
     const rows: RowCells[] = [];
     for (let row = start; row <= end; row++) {
       rows.push(this.readRow(buf, row));
     }
     const line = joinRows(rows);
-    return spansToRuns(line, highlightLine(line.text, this.rules));
+    const tint = this.tintLines ? lineTint(line.text) : null;
+    return {
+      runs: spansToRuns(line, highlightLine(line.text, this.rules)),
+      tint,
+      tinted: tint ? tintRuns(rows) : [],
+    };
   }
 
   private readRow(buf: XBuffer, row: number): RowCells {
@@ -247,7 +323,7 @@ export class HighlightSession {
         if (!c) {
           break;
         }
-        cells.push({ chars: c.getChars(), width: c.getWidth(), styled: isStyled(c) });
+        cells.push(cellInfo(c));
       }
     }
     return { row, cells };
@@ -260,7 +336,7 @@ export class HighlightSession {
     return this.cell;
   }
 
-  private paintRow(buf: XBuffer, row: number, key: string, runs: readonly RowRun[]): void {
+  private paintRow(buf: XBuffer, row: number, key: string, paint: LinePaint): void {
     if (this.decorationCount >= MAX_DECORATIONS) {
       return; // no entry: the row is retried on the next view change
     }
@@ -270,23 +346,31 @@ export class HighlightSession {
       return;
     }
     const decorations: XDisposable[] = [];
-    for (const run of runs) {
-      if (run.row !== row) {
-        continue;
-      }
-      if (this.decorationCount >= MAX_DECORATIONS) {
-        break;
+    // xterm applies a decoration's background and foreground independently, so a glyph color on
+    // top of the band keeps both.
+    const add = (
+      run: CellRun,
+      color: Pick<XDecorationOptions, 'foregroundColor' | 'backgroundColor'>,
+    ): void => {
+      if (run.row !== row || this.decorationCount >= MAX_DECORATIONS) {
+        return;
       }
       const decoration = this.xterm.registerDecoration({
         marker,
         x: run.col,
         width: run.width,
-        foregroundColor: this.palette[run.role],
+        ...color,
       });
       if (decoration) {
         decorations.push(decoration);
         this.decorationCount++;
       }
+    };
+    for (const run of paint.tinted) {
+      add(run, { backgroundColor: this.tints[paint.tint] });
+    }
+    for (const run of paint.runs) {
+      add(run, { foregroundColor: this.palette[run.role] });
     }
     this.entries.set(marker, { marker, key, decorations });
   }

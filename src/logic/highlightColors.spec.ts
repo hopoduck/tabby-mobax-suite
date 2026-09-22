@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parseColor, toHex, mixColors, buildPalette, paletteKey } from './highlightColors';
+import {
+  parseColor,
+  toHex,
+  mixColors,
+  buildPalette,
+  buildLineTints,
+  paletteKey,
+} from './highlightColors';
 
 describe('parseColor', () => {
   it('parses #rgb, #rrggbb and #rrggbbaa', () => {
@@ -85,6 +92,25 @@ describe('buildPalette', () => {
     const p = buildPalette(undefined);
     expect(p.error).toBe('#e06c75');
     expect(p.dim).toMatch(/^#[0-9a-f]{6}$/);
+  });
+});
+
+describe('buildLineTints', () => {
+  it('moves the background a fifth of the way toward red and yellow', () => {
+    const t = buildLineTints({ background: '#000000', red: '#ff0000', yellow: '#ffff00' });
+    expect(t.error).toBe('#330000'); // 255 * 0.2 = 51
+    expect(t.warn).toBe('#333300');
+  });
+
+  it('tints the assumed background when the theme one is transparent', () => {
+    const t = buildLineTints({ foreground: '#ffffff', background: '#00000000', red: '#ff0000' });
+    expect(t.error).toBe('#4b1818'); // from #1e1e1e: 30 + (255 - 30) * 0.2 = 75, 30 * 0.8 = 24
+  });
+
+  it('falls back to the default red and yellow', () => {
+    const t = buildLineTints(undefined);
+    expect(t.error).toMatch(/^#[0-9a-f]{6}$/);
+    expect(t.warn).not.toBe(t.error);
   });
 });
 

@@ -1,7 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { joinRows, spansToRuns, logicalRange, CellInfo } from './cellText';
+import {
+  joinRows,
+  spansToRuns,
+  tintRuns,
+  continuesRow,
+  logicalRange,
+  CellInfo,
+  RowSeam,
+} from './cellText';
 
-const c = (chars: string, width = 1, styled = false): CellInfo => ({ chars, width, styled });
+const c = (chars: string, width = 1, styled = false, bgStyled = false): CellInfo => ({
+  chars,
+  width,
+  styled,
+  bgStyled,
+});
 const EMPTY = c(''); // never-written cell
 const PH = c('', 0); // placeholder right of a wide char
 const ascii = (s: string): CellInfo[] => [...s].map((ch) => c(ch));
@@ -108,6 +121,96 @@ describe('spansToRuns', () => {
       { row: 0, col: 0, width: 4, role: 'dim' },
       { row: 0, col: 4, width: 2, role: 'error' },
     ]);
+  });
+});
+
+describe('tintRuns', () => {
+  it('covers every row edge to edge, blank cells included', () => {
+    expect(
+      tintRuns([
+        { row: 4, cells: ascii('abc') },
+        { row: 5, cells: [c('d'), EMPTY, EMPTY] },
+      ]),
+    ).toEqual([
+      { row: 4, col: 0, width: 3 },
+      { row: 5, col: 0, width: 3 },
+    ]);
+  });
+
+  it('counts both halves of a wide char', () => {
+    expect(tintRuns([{ row: 0, cells: [c('한', 2), PH, c('a')] }])).toEqual([
+      { row: 0, col: 0, width: 3 },
+    ]);
+  });
+
+  it('leaves cells with an app background alone but paints over app-colored text', () => {
+    const cells = [c('a', 1, true), c('b', 1, true, true), c('c'), c('d')];
+    expect(tintRuns([{ row: 0, cells }])).toEqual([
+      { row: 0, col: 0, width: 1 },
+      { row: 0, col: 2, width: 2 },
+    ]);
+  });
+});
+
+describe('continuesRow', () => {
+  const seam = (over: Partial<RowSeam>): RowSeam => ({
+    wrapped: false,
+    statusRow: false,
+    beforeLast: c('y'),
+    last: c('z'),
+    first: c('a'),
+    text: () => 'AS count /* count */',
+    ...over,
+  });
+
+  it('trusts the wrap xterm made itself', () => {
+    expect(continuesRow(seam({ wrapped: true, last: EMPTY, first: EMPTY }))).toBe(true);
+  });
+
+  it('joins a row a pager filled to the last column', () => {
+    expect(continuesRow(seam({}))).toBe(true);
+  });
+
+  it('joins a row that ends in the right half of a wide char', () => {
+    expect(continuesRow(seam({ beforeLast: c('한', 2), last: PH }))).toBe(true);
+  });
+
+  it('joins a row one short when a wide char did not fit and went on below', () => {
+    expect(continuesRow(seam({ last: EMPTY, first: c('상', 2) }))).toBe(true);
+  });
+
+  it('does not join a row that stops short of the edge', () => {
+    expect(continuesRow(seam({ last: EMPTY }))).toBe(false);
+    expect(continuesRow(seam({ beforeLast: EMPTY, last: EMPTY, first: c('상', 2) }))).toBe(false);
+  });
+
+  it('does not join onto an empty row', () => {
+    expect(continuesRow(seam({ first: EMPTY }))).toBe(false);
+  });
+
+  it('never joins into the alternate screen bottom row (a pager prompt)', () => {
+    expect(continuesRow(seam({ statusRow: true, text: () => ':' }))).toBe(false);
+  });
+
+  it('never joins across an app background at the seam', () => {
+    expect(continuesRow(seam({ last: c('z', 1, true, true) }))).toBe(false);
+    expect(continuesRow(seam({ first: c('(', 1, true, true) }))).toBe(false);
+  });
+
+  it('keeps full rows apart when the next one starts a new log line', () => {
+    const next = seam({ text: () => '2026-09-21 16:08:57,081 INFO  [stdout] (default task-4)' });
+    expect(continuesRow(next)).toBe(false);
+  });
+
+  it('reads the next row text only when the cells allow a fold', () => {
+    let reads = 0;
+    const text = (): string => {
+      reads++;
+      return 'x';
+    };
+    continuesRow(seam({ last: EMPTY, text }));
+    continuesRow(seam({ wrapped: true, text }));
+    expect(reads).toBe(0);
   });
 });
 

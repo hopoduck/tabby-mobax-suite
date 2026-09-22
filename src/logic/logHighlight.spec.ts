@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   highlightLine,
+  lineTint,
+  startsLogLine,
   normalizePresetFlags,
   rulesFor,
   PRESET_KEYS,
@@ -304,5 +306,58 @@ describe('priority across presets', () => {
 
   it('produces nothing for a disabled preset', () => {
     expect(paint('WARN x', { ...ALL, level: false })).toEqual([]);
+  });
+});
+
+describe('lineTint', () => {
+  it('tints by the error and warn level words', () => {
+    for (const level of ['FATAL', 'SEVERE', 'CRITICAL', 'ERROR']) {
+      expect(lineTint(`2026-09-21 16:43:42,488 ${level} [main] c.e.Foo - boom`)).toBe('error');
+    }
+    expect(lineTint('2026-09-21 16:43:42,488 WARN [main] c.e.Foo - slow')).toBe('warn');
+    expect(lineTint('[WARNING] deprecated')).toBe('warn');
+  });
+
+  it('leaves INFO, DEBUG, TRACE and level-less lines alone', () => {
+    expect(lineTint('2026-09-21 16:43:42,488 INFO [main] started')).toBeNull();
+    expect(lineTint('TRACE enter')).toBeNull();
+    expect(lineTint('plain output')).toBeNull();
+  });
+
+  it('decides by the first level word only', () => {
+    expect(lineTint('2026-09-21 16:43:42,488 INFO [main] retry ERROR=0')).toBeNull();
+    expect(lineTint(`${WRAPPED} after ERROR`)).toBeNull();
+    expect(lineTint('ERROR: disk full, WARN: retrying')).toBe('error');
+  });
+
+  it('skips the JBoss wrapper and uses the level inside it', () => {
+    expect(
+      lineTint('2026-09-21 16:43:42,488 ERROR [stderr] (default task-1) at c.e.Foo.run()'),
+    ).toBeNull();
+    expect(lineTint('2026-09-21 16:43:42,488 ERROR [stderr] (default task-1) ERROR: boom')).toBe(
+      'error',
+    );
+    expect(lineTint('2026-09-21 16:43:42,488 INFO  [stdout] (default task-1) WARN: slow')).toBe(
+      'warn',
+    );
+  });
+
+  it('ignores lowercase and embedded words', () => {
+    expect(lineTint('error: not a level word here')).toBeNull();
+    expect(lineTint('ERRORS=0 WARNED=1')).toBeNull();
+  });
+});
+
+describe('startsLogLine', () => {
+  it('recognizes a row that opens with a log timestamp', () => {
+    expect(startsLogLine('2026-09-21 16:08:57,081 INFO x')).toBe(true);
+    expect(startsLogLine('[2026-09-21T16:08:57.081Z] x')).toBe(true);
+    expect(startsLogLine('Sep 22 10:00:00 host sshd[1]: x')).toBe(true);
+    expect(startsLogLine('16:08:57,081 ERROR x')).toBe(true);
+  });
+
+  it('rejects a fold that merely continues a line', () => {
+    expect(startsLogLine('AS count /* count */ ,CAMP.SVC_CONT_ID')).toBe(false);
+    expect(startsLogLine("x = '2026-09-21 16:08:57'")).toBe(false);
   });
 });
