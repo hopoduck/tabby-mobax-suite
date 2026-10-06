@@ -51,6 +51,9 @@ import type {
 const MAX_LINE_ROWS = 200;
 /** Rows kept on each side of the viewport when a long line is clipped. */
 const LINE_WINDOW_MARGIN = 20;
+/** A logical line longer than this many characters is left unpainted: repainting it on every
+ *  scroll (a huge one-line dump in less) costs more than its colors are worth. */
+const MAX_LINE_CHARS = 3000;
 /** Rows (re)built per animation frame; the rest continue on the next frame. */
 const MAX_ROWS_PER_FRAME = 300;
 /** Live decorations per terminal; rows past the cap stay plain until the view changes. */
@@ -305,6 +308,9 @@ export class HighlightSession {
       rows.push(this.readRow(buf, row));
     }
     const line = joinRows(rows);
+    if (line.text.length > MAX_LINE_CHARS) {
+      return { runs: [], tint: null, tinted: [] };
+    }
     const tint = this.tintLines ? lineTint(line.text) : null;
     return {
       runs: spansToRuns(line, highlightLine(line.text, this.rules)),
