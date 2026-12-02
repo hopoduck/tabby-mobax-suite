@@ -57,6 +57,13 @@ export class SidebarConfigProvider extends ConfigProvider {
         duration: true,
       },
     },
+    // Plain keys taken over in a terminal's normal screen (terminal/terminalKeysDecorator.ts):
+    // PageUp/PageDown page the scrollback, Ctrl+F opens the search panel. The alternate screen
+    // (less, vim) always keeps them. A missing key reads as on (logic/terminalKeys.ts).
+    mobaxTerminalKeys: {
+      pageScroll: true,
+      searchKey: true,
+    },
     // Single global hotkey to open the macro palette. Deep-merged into Tabby's
     // own hotkeys defaults by the config system.
     hotkeys: {

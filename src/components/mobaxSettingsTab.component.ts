@@ -4,6 +4,7 @@ import { ConfigService } from 'tabby-core';
 import { getRemoteDialog } from '../electronDialog';
 import { matchPreset, resolvePresets, PresetId } from '../logic/editorPresets';
 import type { PresetKey } from '../logic/logHighlight';
+import { normalizeTerminalKeysFlags, TerminalKeysFlags } from '../logic/terminalKeys';
 import { PLUGIN_VERSION } from '../version';
 
 type TabKey = 'sessions' | 'sftp' | 'macros' | 'tmux' | 'reload';
@@ -138,6 +139,26 @@ const HIGHLIGHT_PRESETS: { key: PresetKey; label: string; example: string }[] = 
         <span>{{ p.label }}</span>
         <span class="preset-example">{{ p.example }}</span>
       </div>
+
+      <h3 class="section">터미널 키</h3>
+      <div class="form-row">
+        <toggle
+          [ngModel]="terminalKeys.pageScroll"
+          (ngModelChange)="setTerminalKey('pageScroll', $event)"
+        ></toggle>
+        PageUp / PageDown으로 스크롤백 넘기기
+      </div>
+      <div class="form-row">
+        <toggle
+          [ngModel]="terminalKeys.searchKey"
+          (ngModelChange)="setTerminalKey('searchKey', $event)"
+        ></toggle>
+        Ctrl+F로 검색 열기
+      </div>
+      <p class="hint">
+        일반 화면(셸, tail -f 등)에서만 동작합니다. less·vim 같은 전체 화면 프로그램에서는 키가 그대로
+        프로그램에 전달됩니다. 셸 프롬프트의 Ctrl+F(커서 오른쪽 이동)는 쓸 수 없게 됩니다.
+      </p>
 
       <h3 class="section">자동 잠금 해제</h3>
       <auto-unlock-settings-tab></auto-unlock-settings-tab>
@@ -349,6 +370,15 @@ export class MobaxSettingsTabComponent {
   setHighlightPreset(key: PresetKey, val: boolean): void {
     // presets is a nested object on the ConfigProxy; its boolean leaves are writable in place.
     Object.assign(this.config.store.mobaxHighlight.presets, { [key]: val });
+    this.config.save();
+  }
+
+  get terminalKeys(): TerminalKeysFlags {
+    return normalizeTerminalKeysFlags(this.config.store.mobaxTerminalKeys);
+  }
+
+  setTerminalKey(key: keyof TerminalKeysFlags, val: boolean): void {
+    Object.assign(this.config.store.mobaxTerminalKeys, { [key]: val });
     this.config.save();
   }
 }

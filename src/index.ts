@@ -27,6 +27,7 @@ import { MacroHotkeyProvider } from './macroHotkeyProvider';
 import { SettingsTabProvider } from 'tabby-settings';
 import { TerminalDecorator } from 'tabby-terminal';
 import { LogHighlightDecorator } from './terminal/logHighlightDecorator';
+import { TerminalKeysDecorator } from './terminal/terminalKeysDecorator';
 import { installVaultAutoUnlock, setNotifier } from './services/vaultAutoUnlock';
 import { injectThemeTokens } from './themeTokens';
 import { MobaxSettingsTabProvider } from './mobaxSettingsTabProvider';
@@ -89,6 +90,7 @@ export class SidebarBootstrap {
     { provide: HotkeyProvider, useClass: MacroHotkeyProvider, multi: true },
     { provide: SettingsTabProvider, useClass: MobaxSettingsTabProvider, multi: true },
     { provide: TerminalDecorator, useClass: LogHighlightDecorator, multi: true },
+    { provide: TerminalDecorator, useClass: TerminalKeysDecorator, multi: true },
     SidebarService,
     StatusBarService,
     MacroPaletteService,

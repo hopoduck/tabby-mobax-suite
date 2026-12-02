@@ -47,6 +47,8 @@ export interface XDecorationOptions {
 }
 
 export interface XTerminal {
+  /** The terminal's root DOM element (holds the keyboard-input textarea); set once opened. */
+  readonly element?: HTMLElement;
   readonly rows: number;
   readonly options: { readonly theme?: unknown };
   readonly buffer: { readonly active: XBuffer; readonly onBufferChange: XEvent<XBuffer> };
