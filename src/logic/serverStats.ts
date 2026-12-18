@@ -53,6 +53,8 @@ export interface LoginEntry {
 export interface ServerStats {
   ok: boolean;
   host: string | null;
+  /** The server's own address for this connection (see parseServerIp), or null if not reported. */
+  serverIp: string | null;
   /** os-release PRETTY_NAME, e.g. "Ubuntu 22.04.4 LTS". */
   osName: string | null;
   kernel: string | null;
@@ -77,6 +79,7 @@ export type Severity = 'normal' | 'warn' | 'danger';
 
 const MARKERS = [
   '@@HOST',
+  '@@CONN',
   '@@OS',
   '@@UNAME',
   '@@NPROC',
@@ -104,6 +107,8 @@ export const OS_PROBE_COMMAND =
 export function buildStatsCommand(): string {
   return [
     'echo "@@HOST"; hostname',
+    // printenv, not "$SSH_CONNECTION": csh aborts the whole script on an undefined variable.
+    'echo "@@CONN"; printenv SSH_CONNECTION 2>/dev/null',
     `echo "@@OS"; ${OS_PROBE_COMMAND}`,
     'echo "@@UNAME"; uname -rm 2>/dev/null',
     'echo "@@NPROC"; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo',
@@ -143,6 +148,43 @@ function splitSections(raw: string): Record<Marker, string[]> {
 
 function firstLine(lines: string[]): string | null {
   return lines.map((l) => l.trim()).find((l) => l.length > 0) ?? null;
+}
+
+/**
+ * The server's side of `SSH_CONNECTION` ("<client ip> <client port> <server ip> <server port>"):
+ * the address on its own interface, i.e. the private one when the server sits behind NAT.
+ */
+export function parseServerIp(lines: string[]): string | null {
+  const cols = (firstLine(lines) ?? '').split(/\s+/);
+  if (cols.length !== 4) {
+    return null;
+  }
+  const ip = cols[2].replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');
+  return /^\d+(\.\d+){3}$/.test(ip) || /^[\da-f.]*:[\da-f:.]+$/i.test(ip) ? ip : null;
+}
+
+/** The address an SSH session was opened to, as written in its profile. */
+export interface Endpoint {
+  host: string;
+  port: number;
+}
+
+/** Duck-typed read of an SSHSession's profile host/port; null when there is no host. */
+export function sessionEndpoint(session: unknown): Endpoint | null {
+  const options = (session as { profile?: { options?: { host?: string; port?: number } } } | null)
+    ?.profile?.options;
+  const host = options?.host?.trim();
+  return host ? { host, port: options?.port || 22 } : null;
+}
+
+export function formatEndpoint({ host, port }: Endpoint): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+/** The server IP worth showing next to the address connected to: null when they are the same. */
+export function internalIp(serverIp: string | null, connectedHost: string | null): string | null {
+  const connected = connectedHost?.replace(/^\[|\]$/g, '').toLowerCase();
+  return serverIp && serverIp.toLowerCase() !== connected ? serverIp : null;
 }
 
 function parseCpu(lines: string[]): CpuSample | null {
@@ -355,6 +397,7 @@ export function emptyStats(): ServerStats {
   return {
     ok: false,
     host: null,
+    serverIp: null,
     osName: null,
     kernel: null,
     arch: null,
@@ -386,6 +429,7 @@ export function parseStats(raw: string, prevCpu: CpuSample | null): ServerStats 
   return {
     ok: true,
     host: firstLine(s['@@HOST']),
+    serverIp: parseServerIp(s['@@CONN']),
     osName: parseOsName(s['@@OS']),
     kernel,
     arch,

@@ -15,11 +15,17 @@ import {
   loadSeverity,
   parseLogins,
   parseOsName,
+  parseServerIp,
+  sessionEndpoint,
+  formatEndpoint,
+  internalIp,
 } from './serverStats';
 
 const RAW = [
   '@@HOST',
   'myhost',
+  '@@CONN',
+  '203.0.113.7 51234 10.0.12.34 22',
   '@@OS',
   'NAME="Ubuntu"',
   'PRETTY_NAME="Ubuntu 22.04.4 LTS"',
@@ -64,6 +70,7 @@ describe('buildStatsCommand', () => {
     const cmd = buildStatsCommand();
     for (const m of [
       '@@HOST',
+      '@@CONN',
       '@@OS',
       '@@UNAME',
       '@@NPROC',
@@ -89,6 +96,7 @@ describe('parseStats', () => {
     const s = parseStats(RAW, null);
     expect(s.ok).toBe(true);
     expect(s.host).toBe('myhost');
+    expect(s.serverIp).toBe('10.0.12.34');
     expect(s.uptimeSec).toBeCloseTo(123456.78, 2);
     expect(s.user).toBe('e7works');
     expect(s.sessions).toBe(4);
@@ -164,6 +172,7 @@ describe('parseStats', () => {
     expect(s.cores).toBeNull();
     expect(s.load).toBeNull();
     expect(s.osName).toBeNull();
+    expect(s.serverIp).toBeNull();
   });
 
   it('marks ok=false for output without any markers', () => {
@@ -243,6 +252,68 @@ describe('parseOsName', () => {
     );
     expect(parseOsName(['PRETTY_NAME=Alpine'])).toBe('Alpine');
     expect(parseOsName(['ID=x'])).toBeNull();
+  });
+});
+
+describe('parseServerIp', () => {
+  it('takes the server side (3rd field) of SSH_CONNECTION, not the client side', () => {
+    expect(parseServerIp(['203.0.113.7 51234 10.0.12.34 22'])).toBe('10.0.12.34');
+  });
+
+  it('unwraps an IPv4-mapped IPv6 address and drops a zone id', () => {
+    expect(parseServerIp(['::ffff:1.2.3.4 5 ::ffff:10.0.12.34 22'])).toBe('10.0.12.34');
+    expect(parseServerIp(['fe80::2%eth0 5 fe80::1%eth0 22'])).toBe('fe80::1');
+  });
+
+  it('is null when the variable is missing or not in the expected shape', () => {
+    expect(parseServerIp([])).toBeNull();
+    expect(parseServerIp([''])).toBeNull();
+    expect(parseServerIp(['1.2.3.4 5'])).toBeNull();
+    expect(parseServerIp(['printenv: command not found here'])).toBeNull();
+    expect(parseServerIp(['UNKNOWN 65535 UNKNOWN 65535'])).toBeNull();
+  });
+});
+
+describe('sessionEndpoint', () => {
+  it('reads host and port from the session profile', () => {
+    expect(
+      sessionEndpoint({ profile: { options: { host: 'web01.example.com', port: 2222 } } }),
+    ).toEqual({ host: 'web01.example.com', port: 2222 });
+  });
+
+  it('falls back to port 22', () => {
+    expect(sessionEndpoint({ profile: { options: { host: ' 10.0.0.5 ' } } })).toEqual({
+      host: '10.0.0.5',
+      port: 22,
+    });
+  });
+
+  it('is null without a host', () => {
+    expect(sessionEndpoint(null)).toBeNull();
+    expect(sessionEndpoint({})).toBeNull();
+    expect(sessionEndpoint({ profile: { options: { host: '' } } })).toBeNull();
+  });
+});
+
+describe('formatEndpoint', () => {
+  it('joins host and port, bracketing IPv6', () => {
+    expect(formatEndpoint({ host: '10.0.0.5', port: 22 })).toBe('10.0.0.5:22');
+    expect(formatEndpoint({ host: 'fe80::1', port: 22 })).toBe('[fe80::1]:22');
+    expect(formatEndpoint({ host: '[fe80::1]', port: 22 })).toBe('[fe80::1]:22');
+  });
+});
+
+describe('internalIp', () => {
+  it('is the server IP when it differs from the address connected to', () => {
+    expect(internalIp('10.0.12.34', '3.35.10.20')).toBe('10.0.12.34');
+    expect(internalIp('10.0.12.34', 'web01.example.com')).toBe('10.0.12.34');
+    expect(internalIp('10.0.12.34', null)).toBe('10.0.12.34');
+  });
+
+  it('is null when it would only repeat the address, or is unknown', () => {
+    expect(internalIp('10.0.12.34', '10.0.12.34')).toBeNull();
+    expect(internalIp('fe80::1', '[FE80::1]')).toBeNull();
+    expect(internalIp(null, '10.0.12.34')).toBeNull();
   });
 });
 

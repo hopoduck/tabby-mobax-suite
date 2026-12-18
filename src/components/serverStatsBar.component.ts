@@ -27,6 +27,10 @@ import {
   historyStats,
   severityOf,
   loadSeverity,
+  sessionEndpoint,
+  formatEndpoint,
+  internalIp,
+  Endpoint,
   ServerStats,
   CpuSample,
   DiskUsage,
@@ -95,6 +99,7 @@ type PopKey = 'host' | 'cpu' | 'mem' | 'up' | 'user' | 'disks' | `disk:${string}
           ></span>
           <ng-template #serverIcon><i class="fas fa-server"></i></ng-template>
           {{ stats?.host }}
+          <span class="ssb-addr" *ngIf="barAddress() as addr">{{ addr }}</span>
         </span>
         <span class="ssb-sep"></span>
         <span
@@ -199,6 +204,14 @@ type PopKey = 'host' | 'cpu' | 'mem' | 'up' | 'user' | 'disks' | `disk:${string}
             <div class="kv">
               <div class="k">이름</div>
               <div class="v">{{ stats.host }}</div>
+              <ng-container *ngIf="connectedAddress() as addr">
+                <div class="k">접속 주소</div>
+                <div class="v">{{ addr }}</div>
+              </ng-container>
+              <ng-container *ngIf="serverInternalIp() as ip">
+                <div class="k">내부 IP</div>
+                <div class="v">{{ ip }}</div>
+              </ng-container>
               <ng-container *ngIf="stats.osName">
                 <div class="k">OS</div>
                 <div class="v">{{ stats.osName }}</div>
@@ -479,6 +492,10 @@ type PopKey = 'host' | 'cpu' | 'mem' | 'up' | 'user' | 'disks' | `disk:${string}
       .ssb-host {
         font-weight: 600;
       }
+      .ssb-addr {
+        font-weight: 400;
+        opacity: 0.8;
+      }
       .ssb-os-wrap {
         display: inline-flex;
         align-items: center;
@@ -694,6 +711,8 @@ export class ServerStatsBarComponent implements OnInit, AfterViewInit, OnDestroy
 
   stats: ServerStats | null = null;
   cpuHistory: number[] = [];
+  /** Where the active session was connected to, from its profile. */
+  private endpoint: Endpoint | null = null;
   fadeLeft = false;
   fadeRight = false;
   /** The bar cell whose detail popover is open, or null. */
@@ -828,6 +847,7 @@ export class ServerStatsBarComponent implements OnInit, AfterViewInit, OnDestroy
     }
     const session = binding.sshSession;
     this.activeSession = session;
+    this.endpoint = sessionEndpoint(session);
     this.hasSSH = true;
     this.trackDestroy(session);
     const state = this.ensureState(session);
@@ -929,6 +949,20 @@ export class ServerStatsBarComponent implements OnInit, AfterViewInit, OnDestroy
       this.iconHtmlCache.set(id, html);
     }
     return html;
+  }
+
+  // Profile address beside the hostname; omitted when the two are the same text.
+  barAddress(): string | null {
+    const host = this.endpoint?.host;
+    return host && host !== this.stats?.host ? host : null;
+  }
+
+  connectedAddress(): string | null {
+    return this.endpoint ? formatEndpoint(this.endpoint) : null;
+  }
+
+  serverInternalIp(): string | null {
+    return internalIp(this.stats?.serverIp ?? null, this.endpoint?.host ?? null);
   }
 
   uptime(): string {
