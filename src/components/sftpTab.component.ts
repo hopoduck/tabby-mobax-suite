@@ -18,6 +18,7 @@ import {
   SSHLeafLike,
 } from '../logic/activeSession';
 import { nextSftpPath } from '../logic/follow';
+import { CwdChannel } from '../ssh/cwdChannel';
 import { SftpProcFollower, SftpLike, ShellLike } from '../sftpProcFollower';
 import { SftpFileListComponent } from './sftpFileList.component';
 import { SidebarService } from '../services/sidebar.service';
@@ -831,6 +832,7 @@ export class SftpTabComponent implements OnInit, OnDestroy {
         },
         isPinned: () => this.pinned,
         oscFreshMs: () => Date.now() - this.lastOscReportAt,
+        cwdChannel: new CwdChannel(sshSession),
       });
       this.follower.start();
     }

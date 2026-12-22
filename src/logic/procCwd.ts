@@ -70,3 +70,52 @@ export function findShellPid(
   }
   return shells.length === 1 ? shells[0] : null;
 }
+
+// --- exec-channel variant ---
+//
+// Synology's kernel has no /proc/<pid>/task/<tid>/children, and its SFTP subsystem shows shared
+// folders only, so the SFTP-based lookup above cannot work there. A command on the same connection
+// can: sshd forks it next to the interactive shell, so both have the same parent.
+
+const PPID_MARKER = '@@PPID';
+/** Printed after every answer. */
+export const END_MARKER = '@@END';
+
+/** Request line: list our session sshd's children. Any other request is a pid to read the cwd of. */
+export const SCAN_REQUEST = 'scan';
+
+/**
+ * A small server loop kept running on one exec channel, so a question costs one round trip instead
+ * of a new channel plus a new remote shell. It sleeps in `read` and ends when the channel closes.
+ *
+ * `exec sh -c` pins the syntax to POSIX whatever the login shell is (fish has no $PPID) and
+ * replaces that login shell, keeping sshd as the direct parent. No single quotes in the body.
+ */
+export const CWD_SERVER_COMMAND =
+  `exec sh -c 'while read -r q; do case "$q" in ` +
+  `${SCAN_REQUEST}) echo "${PPID_MARKER} $PPID"; ` +
+  `cat /proc/[0-9]*/stat 2>/dev/null | grep "[)] [A-Za-z] $PPID ";; ` +
+  `*) readlink "/proc/$q/cwd";; esac; echo "${END_MARKER}"; done'`;
+
+/**
+ * Pick the interactive shell out of a SCAN_REQUEST answer: the only child of our sshd with a
+ * controlling tty. Returns null when there is none or several (same safe fallback as findShellPid).
+ */
+export function shellPidFromScan(output: string): number | null {
+  const lines = output.split(/\r?\n/);
+  const header = lines.find((l) => l.startsWith(`${PPID_MARKER} `));
+  const sessionSshd = Number(header?.slice(PPID_MARKER.length));
+  if (!Number.isInteger(sessionSshd) || sessionSshd <= 0) {
+    return null;
+  }
+  const shells = lines
+    .map(parseStat)
+    .filter((info) => info && info.ppid === sessionSshd && info.ttyNr !== 0);
+  return shells.length === 1 ? shells[0].pid : null;
+}
+
+/** Extract the path from a cwd answer, or null when it printed none. */
+export function cwdFromOutput(output: string): string | null {
+  const path = output.split(END_MARKER)[0].replace(/\r?\n$/, '');
+  return path.startsWith('/') ? path : null;
+}

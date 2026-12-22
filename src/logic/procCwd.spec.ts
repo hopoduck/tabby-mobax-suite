@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { parseStat, findShellPid } from './procCwd';
+import {
+  parseStat,
+  findShellPid,
+  shellPidFromScan,
+  cwdFromOutput,
+  CWD_SERVER_COMMAND,
+} from './procCwd';
 
 describe('parseStat', () => {
   it('parses a normal stat line', () => {
@@ -48,5 +54,52 @@ describe('findShellPid', () => {
 
   it('returns null when the sftp self pid is unknown', () => {
     expect(findShellPid(base, 999)).toBeNull();
+  });
+});
+
+describe('shellPidFromScan', () => {
+  // Modelled on a Synology NAS: 19417 = session sshd, 19754 = its sftp child (no tty)
+  const zsh = '19418 (zsh) S 19417 19418 19418 34816 19500 4194304 0 0';
+  const sftp = '19754 (sshd) S 19417 19754 19754 0 -1 4194304 0 0';
+  const self = '20001 (sh) S 19417 20001 20001 0 -1 4194304 0 0';
+  const scan = (...stats: string[]) => ['@@PPID 19417', ...stats, '@@END', ''].join('\n');
+
+  it('picks the only child with a tty', () => {
+    expect(shellPidFromScan(scan(zsh, sftp, self))).toBe(19418);
+  });
+
+  it('returns null when several shells share the connection (ambiguous)', () => {
+    const second = '19900 (bash) S 19417 19900 19900 34817 19900 0 0';
+    expect(shellPidFromScan(scan(zsh, second, self))).toBeNull();
+  });
+
+  it('returns null when no child has a tty', () => {
+    expect(shellPidFromScan(scan(sftp, self))).toBeNull();
+  });
+
+  it('ignores processes of another parent', () => {
+    const other = '500 (bash) S 400 500 500 34818 500 0 0';
+    expect(shellPidFromScan(scan(zsh, other))).toBe(19418);
+  });
+
+  it('returns null when the parent pid is missing', () => {
+    expect(shellPidFromScan(`${zsh}\n@@END\n`)).toBeNull();
+    expect(shellPidFromScan(`@@PPID \n${zsh}\n@@END\n`)).toBeNull();
+  });
+});
+
+describe('cwdFromOutput', () => {
+  it('returns the path, keeping spaces and Korean', () => {
+    expect(cwdFromOutput('/volume3/web/내 폴더\n@@END\n')).toBe('/volume3/web/내 폴더');
+  });
+
+  it('returns null when readlink printed nothing', () => {
+    expect(cwdFromOutput('@@END\n')).toBeNull();
+  });
+});
+
+describe('CWD_SERVER_COMMAND', () => {
+  it('contains no single quote inside the sh -c body', () => {
+    expect(CWD_SERVER_COMMAND).toMatch(/^exec sh -c '[^']+'$/);
   });
 });

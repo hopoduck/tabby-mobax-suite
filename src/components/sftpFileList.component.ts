@@ -53,6 +53,7 @@ import {
   walkRemoteDir,
 } from '../sftpOps';
 import { editLocally } from '../sftpLocalEdit';
+import { errorText, failureSummary, isNoSuchFile, TransferFailure } from '../logic/errorText';
 import { FsFileDownload, FsFileUpload, walkLocalDir } from '../fsTransfer';
 import { TransferService } from '../services/transfer.service';
 import { wrapUpload, CancelledError } from '../transferWrap';
@@ -69,12 +70,6 @@ import {
 } from '../logic/transferPlan';
 import { buildDownloadUrl } from '../logic/dragOut';
 import { DragOutServer } from '../dragOutServer';
-
-/** True when an SFTP error is a NoSuchFile status (russh stringifies it as both forms). */
-function isNoSuchFile(err: unknown): boolean {
-  const msg = String((err as Error)?.message ?? err).toLowerCase();
-  return msg.includes('nosuchfile') || msg.includes('no such file');
-}
 
 /**
  * Local absolute path of a dropped OS file. Isolates the deprecated `File.path` dependency:
@@ -455,9 +450,10 @@ export class SftpFileListComponent implements OnChanges {
       // Keep the previous listing. Surface the failure ONLY for explicit navigations; a failed
       // shell-cwd follow (chroot boundary, /proc, no-permission dir) stays silent — the old
       // panel.navigate(fallbackOnError) behaviour the toast had inadvertently replaced.
-      this.error = `읽기 실패: ${String((err as Error)?.message ?? err)}`;
+      const reason = errorText(err);
+      this.error = `읽기 실패: ${reason}${this.entries.length ? ' (아래는 이전 목록입니다)' : ''}`;
       if (!this.silent) {
-        this.notifications.error('SFTP 디렉토리 읽기 실패', this.error);
+        this.notifications.error('SFTP 디렉토리 읽기 실패', reason);
       }
     }
     this.cdr.detectChanges();
@@ -862,7 +858,7 @@ export class SftpFileListComponent implements OnChanges {
       const list = await this.sftp.readdir(targetDir);
       existing = new Set(list.map((e) => e.name));
     } catch (err) {
-      this.notifications.error('SFTP 이동 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('SFTP 이동 실패', errorText(err));
       return;
     }
     const dragged: DraggedItem[] = items.map((it) => ({
@@ -872,13 +868,13 @@ export class SftpFileListComponent implements OnChanges {
     }));
     const plan = planMoves(dragged, targetDir, existing);
     let moved = 0;
-    const failed: string[] = [];
+    const failed: TransferFailure[] = [];
     for (const m of plan.moves) {
       try {
         await moveEntry(this.sftp, m.from, m.to);
         moved++;
-      } catch {
-        failed.push(m.to.slice(m.to.lastIndexOf('/') + 1));
+      } catch (err) {
+        failed.push({ name: m.to.slice(m.to.lastIndexOf('/') + 1), err });
       }
     }
     await this.reload();
@@ -887,12 +883,9 @@ export class SftpFileListComponent implements OnChanges {
   }
 
   // One summary toast: how many moved, how many skipped (collision/self/same-dir), how many errored.
-  private reportMove(moved: number, skipped: number, failed: string[]): void {
+  private reportMove(moved: number, skipped: number, failed: TransferFailure[]): void {
     if (failed.length) {
-      this.notifications.error(
-        'SFTP 이동 실패',
-        `${failed.length}개 이동 실패: ${failed.join(', ')}`,
-      );
+      this.notifications.error('SFTP 이동 실패', failureSummary(failed));
     }
     const parts: string[] = [];
     if (moved) {
@@ -967,6 +960,7 @@ export class SftpFileListComponent implements OnChanges {
       void editLocally(item, this.sftp, this.platform, this.notifications, this.transfer, {
         editorPath: this.config.store.mobaxSftp?.editorPath ?? '',
         forceOs,
+        onMissing: () => void this.reload(),
       });
     }
   }
@@ -1278,7 +1272,10 @@ export class SftpFileListComponent implements OnChanges {
       await op();
       await this.reload();
     } catch (err) {
-      this.notifications.error('SFTP 작업 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('SFTP 작업 실패', errorText(err));
+      if (isNoSuchFile(err)) {
+        await this.reload(); // the listing is stale
+      }
     }
   }
 
@@ -1314,15 +1311,15 @@ export class SftpFileListComponent implements OnChanges {
     this.transfer.start('download', files.length);
     let done = 0;
     let cancelled = false;
-    const failed: string[] = [];
+    const failed: TransferFailure[] = [];
     try {
       for (const file of files) {
         this.transfer.setCurrent(file.name, file.size);
         let outcome: DownloadOutcome;
         try {
           outcome = await downloadFile(this.platform, sftp, file, this.transfer);
-        } catch {
-          failed.push(file.name);
+        } catch (err) {
+          failed.push({ name: file.name, err });
           continue;
         }
         if (outcome === 'done') {
@@ -1338,11 +1335,14 @@ export class SftpFileListComponent implements OnChanges {
       this.transfer.finish();
     }
     this.reportDownload(done, failed, cancelled);
+    if (failed.some((f) => isNoSuchFile(f.err))) {
+      await this.reload(); // the listing is stale
+    }
   }
 
-  private reportDownload(done: number, failed: string[], cancelled: boolean): void {
+  private reportDownload(done: number, failed: TransferFailure[], cancelled: boolean): void {
     if (failed.length) {
-      this.notifications.error('다운로드 실패', `${failed.length}개 실패: ${failed.join(', ')}`);
+      this.notifications.error('다운로드 실패', failureSummary(failed));
     }
     if (cancelled) {
       this.notifications.notice(`다운로드 취소됨 (${done}개 완료)`);
@@ -1376,13 +1376,13 @@ export class SftpFileListComponent implements OnChanges {
   private reportFolderTransfer(
     verb: string,
     done: number,
-    failed: string[],
+    failed: TransferFailure[],
     cancelled: boolean,
     excluded: number,
     skipped: number,
   ): void {
     if (failed.length) {
-      this.notifications.error(`${verb} 실패`, `${failed.length}개 실패: ${failed.join(', ')}`);
+      this.notifications.error(`${verb} 실패`, failureSummary(failed));
     }
     const notes: string[] = [];
     if (skipped > 0) {
@@ -1435,7 +1435,7 @@ export class SftpFileListComponent implements OnChanges {
         }
       }
     } catch (err) {
-      this.notifications.error('폴더 목록 확인 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('폴더 목록 확인 실패', errorText(err));
       return;
     }
 
@@ -1447,7 +1447,7 @@ export class SftpFileListComponent implements OnChanges {
         });
       }
     } catch (err) {
-      this.notifications.error('로컬 폴더 생성 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('로컬 폴더 생성 실패', errorText(err));
       return;
     }
 
@@ -1457,7 +1457,7 @@ export class SftpFileListComponent implements OnChanges {
     let done = 0;
     let skipped = 0;
     let cancelled = false;
-    const failed: string[] = [];
+    const failed: TransferFailure[] = [];
     try {
       for (const file of allFiles) {
         const localPath = joinLocal(dest, ...relativeUnder(this.path, file.fullPath).split('/'));
@@ -1486,7 +1486,7 @@ export class SftpFileListComponent implements OnChanges {
             cancelled = true;
             break;
           }
-          failed.push(file.name);
+          failed.push({ name: file.name, err });
           continue;
         }
         this.transfer.completeFile();
@@ -1579,7 +1579,7 @@ export class SftpFileListComponent implements OnChanges {
     try {
       built = this.buildUploadSources(srcPaths);
     } catch (err) {
-      this.notifications.error('폴더 읽기 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('폴더 읽기 실패', errorText(err));
       return;
     }
     const plan = planRemoteUpload(built.sources, destDir);
@@ -1603,7 +1603,7 @@ export class SftpFileListComponent implements OnChanges {
     let done = 0;
     let skipped = 0;
     let cancelled = false;
-    const failed: string[] = [];
+    const failed: TransferFailure[] = [];
     try {
       for (const f of plan.files) {
         // Conflict: does the remote file already exist?
@@ -1639,7 +1639,7 @@ export class SftpFileListComponent implements OnChanges {
             cancelled = true;
             break;
           }
-          failed.push(f.name);
+          failed.push({ name: f.name, err });
           continue;
         }
         this.transfer.completeFile();
@@ -1720,7 +1720,7 @@ export class SftpFileListComponent implements OnChanges {
     this.transfer.start('upload', transfers.length);
     let done = 0;
     let cancelled = false;
-    const failed: string[] = [];
+    const failed: TransferFailure[] = [];
     try {
       for (const t of transfers) {
         this.transfer.setCurrent(t.getName(), t.getSize());
@@ -1732,7 +1732,7 @@ export class SftpFileListComponent implements OnChanges {
             cancelled = true;
             break;
           }
-          failed.push(t.getName());
+          failed.push({ name: t.getName(), err });
           continue;
         }
         this.transfer.completeFile();
@@ -1745,9 +1745,9 @@ export class SftpFileListComponent implements OnChanges {
     this.reportUpload(done, failed, cancelled);
   }
 
-  private reportUpload(done: number, failed: string[], cancelled: boolean): void {
+  private reportUpload(done: number, failed: TransferFailure[], cancelled: boolean): void {
     if (failed.length) {
-      this.notifications.error('업로드 실패', `${failed.length}개 실패: ${failed.join(', ')}`);
+      this.notifications.error('업로드 실패', failureSummary(failed));
     }
     if (cancelled) {
       this.notifications.notice(`업로드 취소됨 (${done}개 완료)`);
@@ -1774,7 +1774,7 @@ export class SftpFileListComponent implements OnChanges {
       await make(name);
       await this.reload();
     } catch (err) {
-      this.notifications.error('SFTP 작업 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('SFTP 작업 실패', errorText(err));
       return;
     }
     const created = this.entries.find((e) => e.name === name);

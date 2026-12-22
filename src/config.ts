@@ -76,5 +76,9 @@ export class SidebarConfigProvider extends ConfigProvider {
 export const PROC_FOLLOW_DEBOUNCE_MS = 120;
 /** Safety-net poll interval for cwd changes that produce no terminal output. */
 export const PROC_FOLLOW_SAFETY_POLL_MS = 4000;
+/** Minimum gap between cwd reads over the exec channel. */
+export const EXEC_FOLLOW_MIN_INTERVAL_MS = 200;
+/** Minimum gap between process scans while the shell is still unidentified. */
+export const EXEC_FOLLOW_SCAN_INTERVAL_MS = 5000;
 /** If OSC reported a cwd within this window, defer to it and skip /proc. */
 export const OSC_DEFER_WINDOW_MS = 1500;

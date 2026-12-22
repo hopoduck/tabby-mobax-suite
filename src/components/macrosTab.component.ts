@@ -35,6 +35,7 @@ import {
   resolveProfileScopes,
   isParseOk,
 } from '../logic/macroIO';
+import { errorText } from '../logic/errorText';
 
 const KEY_OPTIONS: { value: MacroKey; label: string }[] = [
   { value: 'enter', label: 'Enter' },
@@ -746,7 +747,7 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
     try {
       writeFileSync(res.filePath, serializeExport(file), 'utf8');
     } catch (err) {
-      this.notifications.error('내보내기 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('내보내기 실패', errorText(err));
       return;
     }
     this.notifications.notice(
@@ -772,7 +773,7 @@ export class MacrosTabComponent implements OnInit, OnDestroy {
     try {
       text = readFileSync(res.filePaths[0], 'utf8');
     } catch (err) {
-      this.notifications.error('불러오기 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('불러오기 실패', errorText(err));
       return;
     }
     const parsed = parseImport(text);

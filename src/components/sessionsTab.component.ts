@@ -58,6 +58,7 @@ import {
   isProfileParseOk,
 } from '../logic/profileIO';
 import { PasswordProfileLike, withStoredPasswords } from '../logic/profilePasswords';
+import { errorText } from '../logic/errorText';
 
 // Duck-typed shapes of the runtime bits we watch to keep the live-connection dots in sync. A
 // terminal leaf re-emits sessionChanged$ on connect/disconnect/reconnect; the session itself
@@ -1667,7 +1668,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     try {
       writeFileSync(res.filePath, serializeProfileExport(file), 'utf8');
     } catch (err) {
-      this.notifications.error('내보내기 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('내보내기 실패', errorText(err));
       return;
     }
     this.notifications.notice(
@@ -1693,7 +1694,7 @@ export class SessionsTabComponent implements OnInit, OnDestroy {
     try {
       text = readFileSync(res.filePaths[0], 'utf8');
     } catch (err) {
-      this.notifications.error('불러오기 실패', String((err as Error)?.message ?? err));
+      this.notifications.error('불러오기 실패', errorText(err));
       return;
     }
     const parsed = parseProfileImport(text);

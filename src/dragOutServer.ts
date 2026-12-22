@@ -6,6 +6,7 @@ import { FileDownload, NotificationsService } from 'tabby-core';
 import { SFTPSession } from 'tabby-ssh';
 import { CancelledError, ProgressSink } from './transferWrap';
 import { TransferService } from './services/transfer.service';
+import { errorText } from './logic/errorText';
 
 interface Ticket {
   sftp: SFTPSession;
@@ -203,10 +204,7 @@ export class DragOutServer {
       }
       // A user cancel is intentional (no toast); a real read error is surfaced.
       if (!(err instanceof CancelledError)) {
-        this.notifications.error(
-          '드래그 내보내기 실패',
-          String((err as Error)?.message ?? err),
-        );
+        this.notifications.error('드래그 내보내기 실패', errorText(err));
       }
     } finally {
       if (showProgress) {

@@ -11,6 +11,7 @@ import { FsFileDownload, FsFileUpload } from './fsTransfer';
 import { TransferService } from './services/transfer.service';
 import { spawn } from 'child_process';
 import { isBinaryName } from './logic/openWith';
+import { errorText, isNoSuchFile } from './logic/errorText';
 
 const WATCH_START_DELAY_MS = 1000; // skip the editor's initial write burst on open
 const SAVE_DEBOUNCE_MS = 1000;
@@ -48,6 +49,8 @@ export interface EditLocallyOptions {
   editorPath?: string;
   /** Force the OS file-association open (context-menu "연결 프로그램으로 열기"). */
   forceOs?: boolean;
+  /** The file no longer exists on the server, so the caller's listing is stale. */
+  onMissing?: () => void;
 }
 
 /**
@@ -77,7 +80,7 @@ function openLocalFile(
     });
     child.unref();
   } catch (err) {
-    notifications.error(`에디터 실행 실패: ${editor}`, String((err as Error)?.message ?? err));
+    notifications.error(`에디터 실행 실패: ${editor}`, errorText(err));
     platform.openPath(localPath);
   }
 }
@@ -121,10 +124,13 @@ export async function editLocally(
       notifications.notice(`열기 취소됨: ${item.name}`);
       return;
     }
+    if (isNoSuchFile(err)) {
+      opts?.onMissing?.();
+    }
     await platform.showMessageBox({
       type: 'error',
-      message: '열기 실패',
-      detail: String((err as Error)?.message ?? err),
+      message: `열기 실패: ${item.name}`,
+      detail: errorText(err),
       buttons: ['확인'],
       defaultId: 0,
     });
@@ -188,7 +194,7 @@ export async function editLocally(
         notifications.notice(`세션이 종료되어 '열기' 동기화를 중단합니다: ${item.name}`);
         stop();
       } else {
-        notifications.error(`업로드 실패: ${item.name}`, String((err as Error)?.message ?? err));
+        notifications.error(`업로드 실패: ${item.name}`, errorText(err));
       }
       return;
     }
@@ -199,7 +205,7 @@ export async function editLocally(
     } catch (err) {
       notifications.error(
         `권한 복원 실패 (${oct(perm)}): ${item.name}`,
-        String((err as Error)?.message ?? err),
+        errorText(err),
       );
     }
     notifications.notice(`저장됨: ${item.name} (권한 ${oct(perm)})`);
