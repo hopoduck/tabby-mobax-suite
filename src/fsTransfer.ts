@@ -68,6 +68,9 @@ export class FsFileDownload {
     this.stream.end();
   }
 
+  // Called by the host's SFTPSession on failure/cancel (newer Tabby); we show our own status.
+  setStatus(_status: string): void {}
+
   cancel(): void {
     this.stream.destroy();
   }
@@ -128,6 +131,9 @@ export class FsFileUpload {
       this.fd = null;
     }
   }
+
+  // Called by the host's SFTPSession on failure/cancel (newer Tabby); we show our own status.
+  setStatus(_status: string): void {}
 
   cancel(): void {
     this.close();

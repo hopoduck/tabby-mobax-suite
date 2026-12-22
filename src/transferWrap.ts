@@ -17,6 +17,13 @@ export interface ProgressSink {
   isCancelRequested(): boolean;
 }
 
+// Newer Tabby's SFTPSession calls transfer.setStatus() in its catch block, before cancel() and the
+// rethrow. Our pinned typings predate it, so a transfer lacking it compiles but turns every cancel
+// into "transfer.setStatus is not a function". Optional call: older hosts have no such method.
+function forwardStatus(inner: FileDownload | FileUpload, status: string): void {
+  (inner as { setStatus?(status: string): void }).setStatus?.(status);
+}
+
 // Wrap a platform FileDownload so each chunk reports bytes to `sink` and a pending cancel aborts by
 // throwing. SFTPSession.download only calls write()/close()/cancel() on it.
 export function wrapDownload(inner: FileDownload, sink: ProgressSink): FileDownload {
@@ -54,6 +61,9 @@ class DownloadWrap {
   close(): void {
     this.inner.close();
   }
+  setStatus(status: string): void {
+    forwardStatus(this.inner, status);
+  }
   cancel(): void {
     this.inner.cancel();
   }
@@ -84,6 +94,9 @@ class UploadWrap {
   }
   close(): void {
     this.inner.close();
+  }
+  setStatus(status: string): void {
+    forwardStatus(this.inner, status);
   }
   cancel(): void {
     this.inner.cancel();

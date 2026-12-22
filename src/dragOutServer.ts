@@ -75,6 +75,9 @@ class ResFileDownload {
     this.res.end();
   }
 
+  // Called by the host's SFTPSession on failure/cancel (newer Tabby); we show our own status.
+  setStatus(_status: string): void {}
+
   cancel(): void {
     if (!this.res.destroyed) {
       this.res.destroy();
